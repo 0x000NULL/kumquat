@@ -35,12 +35,47 @@ struct Args {
     /// Treat the image as a self-checking test program: pass only on "<suite>: N/N passed".
     #[arg(long)]
     program: bool,
+    /// Only report a UMD's boot executables (BOOT.BIN / EBOOT.BIN: plain, empty or encrypted).
+    #[arg(long)]
+    boot_info: bool,
     /// Print speed: instructions retired, host time, emulated MIPS, frames per host second.
     #[arg(long)]
     stats: bool,
 }
 
+/// What a boot executable is: missing, empty, encrypted (~PSP), an ELF/PRX, or other.
+fn describe(b: Option<Vec<u8>>) -> String {
+    match b {
+        None => "missing".into(),
+        Some(b) if b.iter().all(|&x| x == 0) => format!("empty ({} bytes)", b.len()),
+        Some(b) if b.starts_with(b"~PSP") => {
+            let h: String = b.iter().take(16).map(|x| format!("{x:02x}")).collect();
+            format!("ENCRYPTED ({} bytes, header {h})", b.len())
+        }
+        Some(b) if b.starts_with(b"ELF") => {
+            let ty = u16::from_le_bytes([b[16], b[17]]);
+            format!("plain {} ({} bytes)", if ty == 0xFFA0 { "PRX" } else { "ELF" }, b.len())
+        }
+        Some(b) => format!("unknown ({} bytes, starts {:02x?})", b.len(), &b[..b.len().min(4)]),
+    }
+}
+
+fn boot_info(path: &std::path::Path) -> anyhow::Result<bool> {
+    let mut iso = kumquat_test::open_umd(path)?;
+    let sfo = iso.read_file("/PSP_GAME/PARAM.SFO").and_then(|b| kumquat_core::image::sfo::Sfo::parse(&b).ok());
+    let title = sfo.as_ref().and_then(|s| s.str("TITLE")).unwrap_or("?").to_string();
+    let id = sfo.as_ref().and_then(|s| s.str("DISC_ID")).unwrap_or("?").to_string();
+    let boot = describe(iso.read_file("/PSP_GAME/SYSDIR/BOOT.BIN"));
+    let eboot = describe(iso.read_file("/PSP_GAME/SYSDIR/EBOOT.BIN"));
+    let bootable = kumquat_core::umd_executable(&mut iso).is_ok();
+    println!("{id}	{title}	BOOT.BIN: {boot}	EBOOT.BIN: {eboot}	{}", if bootable { "bootable" } else { "ENCRYPTED-ONLY" });
+    Ok(bootable)
+}
+
 fn run(a: &Args) -> anyhow::Result<bool> {
+    if a.boot_info {
+        return boot_info(&a.image);
+    }
     let mut psp = kumquat_test::open(&a.image)?;
     psp.kernel.echo_tty = a.tty;
     if a.trace_hle {

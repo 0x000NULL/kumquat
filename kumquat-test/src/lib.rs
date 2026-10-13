@@ -2,6 +2,8 @@
 //! and reading test programs' results, for the headless runner, the `kumquat-test` CLI and the
 //! integration tests.
 
+pub mod chd;
+
 use kumquat_core::image::cso::Cso;
 use kumquat_core::image::iso9660::Iso;
 use kumquat_core::image::{Kind, ReaderSource, sniff};
@@ -41,12 +43,19 @@ pub fn own_roms() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/roms/bin")
 }
 
-/// Opens a UMD image (`.iso`, `.cso`) as a file system.
+/// True for a MAME CHD (by its "MComprHD" tag).
+fn is_chd(head: &[u8]) -> bool {
+    head.starts_with(b"MComprHD")
+}
+
+/// Opens a UMD image (`.iso`, `.cso`, `.chd`) as a file system.
 pub fn open_umd(path: &Path) -> anyhow::Result<Iso> {
     let f = std::fs::File::open(path).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
-    let mut head = [0u8; 4];
+    let mut head = [0u8; 8];
     std::io::Read::read_exact(&mut &f, &mut head).ok();
+    std::io::Seek::rewind(&mut &f)?;
     let src: Box<dyn kumquat_core::image::SectorSource> = match sniff(&head) {
+        _ if is_chd(&head) => Box::new(chd::open_chd(path)?),
         Kind::Cso => Box::new(Cso::open(std::io::BufReader::new(f)).map_err(|e| anyhow::anyhow!("{}: {e:?}", path.display()))?),
         _ => Box::new(ReaderSource::new(std::io::BufReader::new(f))?),
     };
@@ -60,7 +69,7 @@ pub fn ms_path(path: &Path) -> String {
     format!("ms0:/PSP/GAME/{stem}/{name}")
 }
 
-/// Opens and boots an image: `.iso`/`.cso` (a UMD), `.pbp`, or a bare ELF/PRX.
+/// Opens and boots an image: `.iso`/`.cso`/`.chd` (a UMD), `.pbp`, or a bare ELF/PRX.
 pub fn open(path: &Path) -> anyhow::Result<Psp> {
     let mut psp = Psp::new();
     let ctx = |e: kumquat_core::BootError| anyhow::anyhow!("{}: {e}", path.display());

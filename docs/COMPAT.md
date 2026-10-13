@@ -19,12 +19,15 @@ None used yet (docs/CLEAN-ROOM.md "Test suites").
 
 | Title | Boot executable | Result |
 |---|---|---|
-| Lumines | not checked yet (images owed) | — |
-| Patapon | not checked yet | — |
-| Daxter | not checked yet | — |
-| Tekken: Dark Resurrection | not checked yet | — |
-| Crisis Core: Final Fantasy VII | not checked yet | — |
-| Grand Theft Auto: Liberty City Stories | not checked yet | — |
+| Lumines (ULUS10002) | plain BOOT.BIN (PRX, 796208 bytes) | not booted yet (M2) |
+| Patapon (UCUS98711) | plain BOOT.BIN (static ELF, 2380452 bytes) | not booted yet |
+| Daxter (UCUS98618) | **encrypted only**: BOOT.BIN is 4949041 zero bytes, EBOOT.BIN `~PSP` | found 2026-10-13; cannot boot |
+| Tekken: Dark Resurrection (ULUS10139) | **encrypted only**: BOOT.BIN is 4835824 zero bytes, EBOOT.BIN `~PSP` | found 2026-10-13; cannot boot |
+| Crisis Core: Final Fantasy VII (ULUS10336) | plain BOOT.BIN (PRX, 2162537 bytes) | not booted yet |
+| Grand Theft Auto: Liberty City Stories (ULUS10041, v1.05) | plain BOOT.BIN (PRX, 4539836 bytes) | not booted yet |
+
+All six are CHDs (KUMQUAT_ROMS MANIFEST). `kumquat-test <image> --boot-info` gives the
+line per image.
 
 Encrypted-only titles (an `~PSP` EBOOT.BIN and no plain BOOT.BIN) are listed here and reported
 as found; Kumquat never decrypts.
