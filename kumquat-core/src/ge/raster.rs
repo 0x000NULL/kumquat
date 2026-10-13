@@ -4,8 +4,10 @@
 //! writes colour, stencil (the alpha bits) and depth straight from the vertices.
 //!
 //! Pixels are sampled at integer coordinates with a top-left fill rule, so a quad with integer
-//! corners covers exactly [x0, x1) x [y0, y1), the same as a sprite. Not yet: lighting, fog,
-//! dithering, logic ops, mipmaps (M3, listed in PROGRESS).
+//! corners covers exactly [x0, x1) x [y0, y1), the same as a sprite. A logic op (LOGIC_OP, the
+//! GU_CLEAR .. GU_SET order) replaces blending on the colour; the stencil keeps its own ops.
+//! Dithering adds DITH0-3's signed 4-bit entry for (x & 3, y & 3) to each colour component
+//! before a 16-bit framebuffer drops the low bits; a 32-bit framebuffer is not dithered.
 
 use super::texture::Texture;
 use super::vertex::{ClipV, Layout};
@@ -50,6 +52,8 @@ pub(super) struct Pipe {
     mask: u32,
     flat: bool,
     fog: Option<[u32; 3]>,
+    logic: Option<u32>,
+    dither: Option<[i32; 16]>,
     /// Face culling: keep triangles whose screen-space signed area (y down) has this sign.
     pub cull: Option<bool>,
 }
@@ -98,6 +102,16 @@ impl Ge {
             // CULL = 1 (sceGuFrontFace(GU_CW)) keeps faces clockwise in y-up space: after the
             // viewport's y flip their area in y-down screen space is positive.
             cull: (en(cmd::CULL_ENABLE) && !through).then(|| r(cmd::CULL) & 1 != 0),
+            logic: en(cmd::LOGIC_OP_ENABLE).then(|| r(cmd::LOGIC_OP) & 0xF),
+            dither: (en(cmd::DITHER_ENABLE) && r(cmd::FB_FORMAT) & 3 != 3).then(|| {
+                let mut m = [0i32; 16];
+                for (i, e) in m.iter_mut().enumerate() {
+                    let row = r(cmd::DITH0 + (i as u32 >> 2));
+                    // Sign-extend the 4-bit entry.
+                    *e = ((row >> (4 * (i & 3))) as i32) << 28 >> 28;
+                }
+                m
+            }),
             fog: (en(cmd::FOG_ENABLE) && !through).then(|| {
                 let f = r(cmd::FOG_COLOR);
                 [f & 0xFF, (f >> 8) & 0xFF, (f >> 16) & 0xFF]
@@ -234,6 +248,13 @@ impl Ge {
             (dy == 0.0 && dx > 0.0) || dy < 0.0
         };
         let bias = [top_left(&v[1], &v[2]), top_left(&v[2], &v[0]), top_left(&v[0], &v[1])];
+        if pipe.tex.is_some() {
+            // Level of detail, once per triangle: texel area over pixel area.
+            let uv = v.map(|p| (p.uq / p.q, p.vq / p.q));
+            let ta = ((uv[1].0 - uv[0].0) * (uv[2].1 - uv[0].1) - (uv[2].0 - uv[0].0) * (uv[1].1 - uv[0].1)).abs();
+            self.lod = if ta > 0.0 { 0.5 * (ta / area).log2() } else { 0.0 };
+            self.lod_w = 3.0 / (v[0].q + v[1].q + v[2].q);
+        }
         let flat = pipe.flat.then_some(flat_color);
         for y in min_y..max_y {
             let fy = y as f32;
@@ -269,6 +290,10 @@ impl Ge {
         let sy = y0.ceil().max(pipe.clip[1] as f32) as i32;
         let ey = y1.ceil().min(pipe.clip[3] as f32 + 1.0) as i32;
         let color = b.color;
+        let du = if dx != 0.0 { ((ub - ua) / dx).abs() } else { 0.0 };
+        let dv = if dy != 0.0 { ((vb - va) / dy).abs() } else { 0.0 };
+        self.lod = if du.max(dv) > 0.0 { du.max(dv).log2() } else { 0.0 };
+        self.lod_w = 1.0;
         for y in sy..ey {
             let tv = if dy != 0.0 { va + (vb - va) * (y as f32 - pa.y) / dy } else { va };
             for x in sx..ex {
@@ -280,6 +305,7 @@ impl Ge {
 
     pub(super) fn line(&mut self, mem: &mut Memory, pipe: &Pipe, a: &ClipV, b: &ClipV) {
         let (pa, pb) = (self.project(pipe, a, pipe.tex.as_ref()), self.project(pipe, b, pipe.tex.as_ref()));
+        self.lod = 0.0;
         let steps = (pb.x - pa.x).abs().max((pb.y - pa.y).abs()).ceil().max(1.0) as i32;
         for i in 0..steps {
             let t = i as f32 / steps as f32;
@@ -295,6 +321,7 @@ impl Ge {
 
     pub(super) fn point(&mut self, mem: &mut Memory, pipe: &Pipe, a: &ClipV) {
         let p = self.project(pipe, a, pipe.tex.as_ref());
+        self.lod = 0.0;
         let (x, y) = (p.x.floor() as i32, p.y.floor() as i32);
         if self.in_clip(pipe, x, y) {
             self.fragment(mem, pipe, x, y, p.z, a.color, p.uq / p.q, p.vq / p.q, a.fog);
@@ -337,7 +364,8 @@ impl Ge {
             return;
         }
         if let Some(tex) = &p.tex {
-            let t = tex.sample(self, mem, u, v, tex.linear_mag || tex.linear_min).map(|x| x as u32);
+            let lod = tex.lod(self.lod, self.lod_w);
+            let t = tex.sample_lod(self, mem, u, v, lod).map(|x| x as u32);
             col = tex_func(p.tex_func, col, t, p.env);
         }
         if let Some(fc) = p.fog
@@ -390,12 +418,45 @@ impl Ge {
         if let Some((_, r, _, ops)) = p.stencil {
             stencil = stencil_op((ops >> 16) & 7, stencil, r);
         }
-        if let Some((sa, da, op, fa, fb)) = p.blend {
+        if let Some(op) = p.logic {
+            for i in 0..3 {
+                col[i] = logic(op, col[i], dst[i]);
+            }
+        } else if let Some((sa, da, op, fa, fb)) = p.blend {
             col = blend(col, dst, sa, da, op, fa, fb);
+        }
+        if let Some(m) = &p.dither {
+            let d = m[((y & 3) * 4 + (x & 3)) as usize];
+            for c in &mut col[..3] {
+                *c = (*c as i32 + d).clamp(0, 255) as u32;
+            }
         }
         write_fb(mem, px, p.fb_fmt, [col[0], col[1], col[2], stencil], p.mask);
         self.pixels += 1;
     }
+}
+
+/// The logic ops (GU_CLEAR .. GU_SET) on one 8-bit component: `s` incoming, `d` stored.
+#[inline]
+fn logic(op: u32, s: u32, d: u32) -> u32 {
+    (match op {
+        0 => 0,
+        1 => s & d,
+        2 => s & !d,
+        3 => s,
+        4 => !s & d,
+        5 => d,
+        6 => s ^ d,
+        7 => s | d,
+        8 => !(s | d),
+        9 => !(s ^ d),
+        10 => !d,
+        11 => s | !d,
+        12 => !s,
+        13 => !s | d,
+        14 => !(s & d),
+        _ => 0xFF,
+    }) & 0xFF
 }
 
 /// The comparison functions (GU_NEVER .. GU_GEQUAL): `a` is the incoming value.

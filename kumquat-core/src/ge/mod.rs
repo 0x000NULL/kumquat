@@ -117,12 +117,16 @@ pub mod cmd {
     pub const CLUT_FORMAT: u32 = 0xC5;
     pub const TEX_FILTER: u32 = 0xC6;
     pub const TEX_WRAP: u32 = 0xC7;
+    pub const TEX_LEVEL: u32 = 0xC8;
     pub const TEX_FUNC: u32 = 0xC9;
     pub const TEX_ENV_COLOR: u32 = 0xCA;
     pub const FOG_FAR: u32 = 0xCD;
     pub const FOG_RANGE: u32 = 0xCE;
     pub const FOG_COLOR: u32 = 0xCF;
+    pub const TEX_LOD_SLOPE: u32 = 0xD0;
     pub const FB_FORMAT: u32 = 0xD2;
+    pub const DITH0: u32 = 0xE2;
+    pub const LOGIC_OP: u32 = 0xE6;
     pub const CLEAR_MODE: u32 = 0xD3;
     pub const SCISSOR1: u32 = 0xD4;
     pub const SCISSOR2: u32 = 0xD5;
@@ -189,6 +193,10 @@ pub struct Ge {
     pub commands: u64,
     pub prims: u64,
     pub pixels: u64,
+    /// The current primitive's texture level of detail (log2 texels per pixel).
+    lod: f32,
+    /// Its eye distance (w), for slope-mode LOD.
+    lod_w: f32,
     /// When set, every command run is logged here (`pc: cmd arg`), for --ge-trace.
     pub trace: Option<Vec<String>>,
 }
@@ -216,6 +224,8 @@ impl Default for Ge {
             commands: 0,
             prims: 0,
             pixels: 0,
+            lod: 0.0,
+            lod_w: 1.0,
             trace: None,
         };
         ge.regs[cmd::TEX_SCALE_U as usize] = f24(1.0);

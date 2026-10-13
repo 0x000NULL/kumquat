@@ -1,7 +1,14 @@
 //! Texture fetch and filtering. Formats (pspgu.h GU_PSM_*): 0-3 direct colour (5650, 5551, 4444,
 //! 8888), 4-7 indexed (4, 8, 16, 32 bits) through the CLUT, 8-10 DXT1/3/5. A swizzled texture
 //! (TEX_MODE bit 0) is stored as 16-byte x 8-row blocks, block after block along each band of 8
-//! rows. Level 0 only for now: mipmaps are M3.
+//! rows.
+//!
+//! Mipmaps: TEX_MODE bits 16-18 give the last level; each level has its own TEX_ADDRn,
+//! TEX_BUFWn and TEX_SIZEn. The level of detail comes from the rasteriser (texels per pixel,
+//! per primitive) or, with TEX_LEVEL mode 1, from the bias alone; TEX_LEVEL bits 16-23 are a
+//! signed bias in sixteenths. At LOD <= 0 the magnification filter applies; above it the
+//! minification filter (TEX_FILTER bits 0-2): bit 0 linear within a level, bit 2 mipmapped,
+//! bit 1 linear between the two nearest levels.
 
 use super::vertex::color;
 use super::{Ge, cmd};
@@ -18,13 +25,20 @@ pub struct Texture {
     pub swizzled: bool,
     pub clamp_u: bool,
     pub clamp_v: bool,
-    pub linear_min: bool,
     pub linear_mag: bool,
     /// CLUT format (0-3), shift, mask and start (in 16-entry units).
     pub clut_fmt: u32,
     pub clut_shift: u32,
     pub clut_mask: u32,
     pub clut_start: u32,
+    /// Each level's address, buffer width, width and height; `max_level` is the last.
+    pub levels: [[u32; 4]; 8],
+    pub max_level: u32,
+    pub min_filter: u32,
+    /// TEX_LEVEL mode (0 auto, 1 constant, 2 slope), bias in levels, TEX_LOD_SLOPE.
+    pub level_mode: u32,
+    pub bias: f32,
+    pub slope: f32,
 }
 
 impl Texture {
@@ -34,6 +48,17 @@ impl Texture {
         let clut = ge.reg(cmd::CLUT_FORMAT);
         let filter = ge.reg(cmd::TEX_FILTER);
         let wrap = ge.reg(cmd::TEX_WRAP);
+        let level = |n: u32| {
+            let size = ge.reg(cmd::TEX_SIZE0 + n);
+            let bufw = ge.reg(cmd::TEX_BUFW0 + n);
+            [
+                (ge.reg(cmd::TEX_ADDR0 + n) & 0xFF_FFF0) | ((bufw << 8) & 0x0F00_0000),
+                (bufw & 0x7FF).max(1),
+                1 << (size & 0xF).min(10),
+                1 << ((size >> 8) & 0xF).min(10),
+            ]
+        };
+        let lv = ge.reg(cmd::TEX_LEVEL);
         Texture {
             addr: (ge.reg(cmd::TEX_ADDR0) & 0xFF_FFF0) | ((bufw_reg << 8) & 0x0F00_0000),
             bufw: (bufw_reg & 0x7FF).max(1),
@@ -43,13 +68,17 @@ impl Texture {
             swizzled: ge.reg(cmd::TEX_MODE) & 1 != 0,
             clamp_u: wrap & 1 != 0,
             clamp_v: (wrap >> 8) & 1 != 0,
-            // Mipmap filters use their base filter on level 0.
-            linear_min: filter & 1 != 0,
             linear_mag: (filter >> 8) & 1 != 0,
             clut_fmt: clut & 3,
             clut_shift: (clut >> 2) & 0x1F,
             clut_mask: (clut >> 8) & 0xFF,
             clut_start: (clut >> 16) & 0x1F,
+            levels: [0, 1, 2, 3, 4, 5, 6, 7].map(level),
+            max_level: (ge.reg(cmd::TEX_MODE) >> 16) & 7,
+            min_filter: filter & 7,
+            level_mode: lv & 3,
+            bias: ((lv >> 16) & 0xFF) as u8 as i8 as f32 / 16.0,
+            slope: ge.regf(cmd::TEX_LOD_SLOPE),
         }
     }
 
@@ -162,6 +191,45 @@ impl Texture {
             }
         };
         [c[0] as u8, c[1] as u8, c[2] as u8, alpha as u8]
+    }
+
+    /// Level `n` as a texture of its own.
+    fn level(&self, n: u32) -> Texture {
+        let [addr, bufw, w, h] = self.levels[n as usize];
+        Texture { addr, bufw, w, h, ..*self }
+    }
+
+    /// The level of detail to sample at, from the rasteriser's estimate `auto` (log2 of
+    /// texels per pixel) and `w` (the eye distance, for slope mode).
+    pub fn lod(&self, auto: f32, w: f32) -> f32 {
+        match self.level_mode {
+            1 => self.bias,
+            2 => (self.slope * w).abs().max(1e-6).log2() + self.bias,
+            _ => auto + self.bias,
+        }
+    }
+
+    /// Samples at level-0 texel coordinates (u, v) at level of detail `lod`.
+    pub fn sample_lod(&self, ge: &Ge, mem: &Memory, u: f32, v: f32, lod: f32) -> [u8; 4] {
+        if lod <= 0.0 {
+            return self.sample(ge, mem, u, v, self.linear_mag);
+        }
+        let linear = self.min_filter & 1 != 0;
+        if self.min_filter & 4 == 0 || self.max_level == 0 {
+            return self.sample(ge, mem, u, v, linear);
+        }
+        let at = |n: u32| {
+            let t = self.level(n);
+            t.sample(ge, mem, u * t.w as f32 / self.w as f32, v * t.h as f32 / self.h as f32, linear)
+        };
+        let lod = lod.min(self.max_level as f32);
+        if self.min_filter & 2 == 0 {
+            return at((lod + 0.5) as u32);
+        }
+        let n = lod as u32;
+        let (a, b) = (at(n), at((n + 1).min(self.max_level)));
+        let k = lod - n as f32;
+        [0, 1, 2, 3].map(|i| (a[i] as f32 * (1.0 - k) + b[i] as f32 * k + 0.5) as u8)
     }
 
     #[inline]
