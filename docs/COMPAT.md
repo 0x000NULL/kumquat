@@ -22,17 +22,21 @@ None used yet (docs/CLEAN-ROOM.md "Test suites").
 |---|---|---|
 | Lumines (ULUS10002) | plain BOOT.BIN (PRX, 796208 bytes) | **M2 gate** (titles.rs, behaviour only, no hash pinned): boots: the Ubisoft logo by frame 300, the log-in (name entry) screen by frame 900; no missing NIDs, no faults; silent (SAS is M5) |
 | Patapon (UCUS98711) | plain BOOT.BIN (static ELF, 2380452 bytes) | boots: without a memory stick it asks "No Memory Stick Duo... Play game anyway?"; answered Yes (input script) it reaches the title screen (logo, NEW GAME / CONTINUE) by frame 2400. Its disc modules (libccc, libfont, psmf, wrapped in `~SCE`) are Sony's and HLE'd. With a memory stick (`--ms`) the screen stays black: open, see PROGRESS |
-| Daxter (UCUS98618) | **encrypted only**: BOOT.BIN is 4949041 zero bytes, EBOOT.BIN `~PSP` | found 2026-10-13; cannot boot |
-| Tekken: Dark Resurrection (ULUS10139) | **encrypted only**: BOOT.BIN is 4835824 zero bytes, EBOOT.BIN `~PSP` | found 2026-10-13; cannot boot |
+| Ridge Racer (ULUS10001) | plain BOOT.BIN (PRX, 2585164 bytes); its kmodule PRXs are `~PSP` (Sony system modules, HLE'd) | exit title (replaces Tekken; the M4 exit is its title screen); not booted yet |
+| Ratchet & Clank: Size Matters (UCUS98633) | plain BOOT.BIN (PRX, 403789 bytes); its game PRXs are plain | exit title (replaces Daxter); not booted yet |
+| Daxter (UCUS98618) | **encrypted only**: BOOT.BIN is 4949041 zero bytes, EBOOT.BIN `~PSP` | **cannot boot (encrypted-only)**: the decrypter is deferred (2026-10-13); no longer an exit title |
+| Tekken: Dark Resurrection (ULUS10139) | **encrypted only**: BOOT.BIN is 4835824 zero bytes, EBOOT.BIN `~PSP` | **cannot boot (encrypted-only)**: the decrypter is deferred (2026-10-13); no longer an exit title |
 | Crisis Core: Final Fantasy VII (ULUS10336) | plain BOOT.BIN (PRX, 2162537 bytes) | not booted yet |
 | Grand Theft Auto: Liberty City Stories (ULUS10041, v1.05) | plain BOOT.BIN (PRX, 4539836 bytes) | not booted yet |
 
-All six are CHDs (KUMQUAT_ROMS MANIFEST). `kumquat-test <image> --boot-info` gives the
+All eight are CHDs (KUMQUAT_ROMS MANIFEST). `kumquat-test <image> --boot-info` gives the
 line per image.
 
 Encrypted-only titles (an `~PSP` EBOOT.BIN and no plain BOOT.BIN) are listed here and reported
 as found. A clean-room decrypter for them was approved (2026-10-13, feature
-`prx-decrypt`, "Decryption" below once it lands); until then they cannot boot.
+`prx-decrypt`), but no clean description of the procedure exists to write it from, so it is
+deferred (2026-10-13): they cannot boot, and substitute exit titles
+replace them.
 
 ## CPU
 
