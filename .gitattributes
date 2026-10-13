@@ -1,0 +1,9 @@
+# Shell scripts and the test programs' sources run inside Linux containers, and the MANIFEST
+# hashes the working files: keep them LF.
+*.sh text eol=lf
+tests/roms/** text eol=lf
+tests/roms/bin/*.pbp binary
+*.png binary
+*.ico binary
+*.bin binary
+*.pbp binary

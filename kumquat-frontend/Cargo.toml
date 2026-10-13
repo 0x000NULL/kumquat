@@ -1,0 +1,18 @@
+[package]
+name = "kumquat-frontend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+description = "Kumquat, the desktop player for kumquat-core. M0: the headless runner only; the window, library and pads arrive on the fruit-basket crates (v0.6.0) at M6."
+
+[[bin]]
+name = "kumquat"
+path = "src/main.rs"
+
+[dependencies]
+kumquat-core = { path = "../kumquat-core", features = ["cso"] }
+kumquat-test = { path = "../kumquat-test" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }

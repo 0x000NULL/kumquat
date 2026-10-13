@@ -1,0 +1,589 @@
+//! IoFileMgrForUser: files and directories. Devices:
+//! - `disc0:`, `umd0:`, `umd1:`, `umd:`: the UMD, read-only, over its ISO 9660 file system;
+//! - `ms0:`, `fatms0:`: the memory stick, a directory on the host (the fruit's data dir);
+//! - stdin, stdout and stderr (fds 0-2): stdout and stderr go to the TTY.
+//!
+//! `flash0:` (firmware) does not exist: there is no firmware, ever. Relative paths resolve
+//! against the current directory (sceIoChdir; at boot, the main module's directory).
+#![allow(non_snake_case)]
+
+use super::errors::*;
+use super::{Ctx, Library};
+use crate::func;
+use crate::image::iso9660::{Entry, Iso};
+use crate::mem::Memory;
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::PathBuf;
+
+pub const STDIN: u32 = 0;
+pub const STDOUT: u32 = 1;
+pub const STDERR: u32 = 2;
+const MAX_FDS: usize = 64;
+
+// sceIoOpen flags (pspiofilemgr_fcntl.h).
+const O_RDONLY: u32 = 0x0001;
+const O_WRONLY: u32 = 0x0002;
+const O_APPEND: u32 = 0x0100;
+const O_CREAT: u32 = 0x0200;
+const O_TRUNC: u32 = 0x0400;
+const O_EXCL: u32 = 0x0800;
+
+pub enum Open {
+    Umd { entry: Entry, pos: u64 },
+    Ms { file: fs::File, path: PathBuf },
+    UmdDir { entries: Vec<Entry>, next: usize },
+    MsDir { entries: Vec<(String, fs::Metadata)>, next: usize },
+}
+
+#[derive(Default)]
+pub struct Io {
+    pub umd: Option<Iso>,
+    /// The memory stick's root on the host (None: no memory stick inserted).
+    pub ms_root: Option<PathBuf>,
+    pub cwd: String,
+    pub fds: BTreeMap<u32, Open>,
+}
+
+/// A path split into its device and the path on it ("/PSP_GAME/SYSDIR").
+enum Dev {
+    Umd(String),
+    Ms(String),
+}
+
+impl Io {
+    fn resolve(&self, path: &str) -> Option<Dev> {
+        let full = if path.contains(':') {
+            path.to_string()
+        } else if path.starts_with('/') {
+            let dev = self.cwd.split_once(':').map_or("", |d| d.0);
+            format!("{dev}:{path}")
+        } else {
+            format!("{}/{}", self.cwd.trim_end_matches('/'), path)
+        };
+        let (dev, rest) = full.split_once(':')?;
+        let rest = normalize(rest);
+        let dev = dev.to_ascii_lowercase();
+        let dev = dev.trim_end_matches(|c: char| c.is_ascii_digit());
+        match dev {
+            "disc" | "umd" => Some(Dev::Umd(rest)),
+            "ms" | "fatms" => Some(Dev::Ms(rest)),
+            _ => None,
+        }
+    }
+
+    fn ms_path(&self, rest: &str) -> Option<PathBuf> {
+        let mut p = self.ms_root.clone()?;
+        for part in rest.split('/').filter(|s| !s.is_empty()) {
+            p.push(part);
+        }
+        Some(p)
+    }
+
+    fn alloc_fd(&self) -> Option<u32> {
+        (3..MAX_FDS as u32).find(|fd| !self.fds.contains_key(fd))
+    }
+}
+
+/// Collapses "." and ".." and repeated separators; always starts with "/".
+fn normalize(p: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for part in p.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                out.pop();
+            }
+            s => out.push(s),
+        }
+    }
+    format!("/{}", out.join("/"))
+}
+
+pub static IOFILEMGR: Library = Library {
+    name: "IoFileMgrForUser",
+    funcs: &[
+        func!(sceIoOpen, 3),
+        func!(sceIoClose, 1),
+        func!(sceIoRead, 3),
+        func!(sceIoWrite, 3),
+        func!(sceIoLseek, 6),
+        func!(sceIoLseek32, 3),
+        func!(sceIoDopen, 1),
+        func!(sceIoDread, 2),
+        func!(sceIoDclose, 1),
+        func!(sceIoGetstat, 2),
+        func!(sceIoChdir, 1),
+        func!(sceIoMkdir, 2),
+        func!(sceIoRmdir, 1),
+        func!(sceIoRemove, 1),
+        func!(sceIoRename, 2),
+        func!(sceIoDevctl, 6),
+        func!(sceIoIoctl, 6),
+    ],
+};
+
+/// StdioForUser: the standard streams' descriptors.
+pub static STDIO: Library =
+    Library { name: "StdioForUser", funcs: &[func!(sceKernelStdin, 0), func!(sceKernelStdout, 0), func!(sceKernelStderr, 0)] };
+
+fn sceKernelStdin(c: &mut Ctx) {
+    c.ret(STDIN);
+}
+
+fn sceKernelStdout(c: &mut Ctx) {
+    c.ret(STDOUT);
+}
+
+fn sceKernelStderr(c: &mut Ctx) {
+    c.ret(STDERR);
+}
+
+impl super::Kernel {
+    /// Appends to the TTY (and echoes it, when asked).
+    pub fn write_tty(&mut self, s: &str) {
+        self.tty.push_str(s);
+        if self.echo_tty {
+            print!("{s}");
+            let _ = std::io::stdout().flush();
+        }
+    }
+}
+
+fn sceIoOpen(c: &mut Ctx) {
+    let path = c.str_arg(0);
+    let flags = c.arg(1);
+    let io = &mut c.k.io;
+    let Some(fd) = io.alloc_fd() else { return c.ret(ERRNO_TOO_MANY_OPEN_SYSTEM_FILES) };
+    let r = match io.resolve(&path) {
+        None => Err(ERRNO_DEVICE_NOT_FOUND),
+        Some(Dev::Umd(p)) => {
+            if flags & (O_WRONLY | O_CREAT | O_TRUNC | O_APPEND) != 0 {
+                Err(ERRNO_READ_ONLY)
+            } else {
+                match io.umd.as_mut().and_then(|u| u.find(&p)) {
+                    Some(e) if !e.dir => Ok(Open::Umd { entry: e, pos: 0 }),
+                    Some(_) => Err(ERRNO_IS_DIRECTORY),
+                    None => Err(ERRNO_FILE_NOT_FOUND),
+                }
+            }
+        }
+        Some(Dev::Ms(p)) => match io.ms_path(&p) {
+            None => Err(ERRNO_DEVICE_NOT_FOUND),
+            Some(hp) => {
+                let mut o = fs::OpenOptions::new();
+                o.read(flags & O_RDONLY != 0 || flags & O_WRONLY == 0)
+                    .write(flags & O_WRONLY != 0)
+                    .append(flags & O_APPEND != 0)
+                    .truncate(flags & O_TRUNC != 0 && flags & O_WRONLY != 0);
+                if flags & O_CREAT != 0 {
+                    if flags & O_EXCL != 0 {
+                        o.create_new(true);
+                    } else {
+                        o.create(true);
+                    }
+                }
+                if hp.is_dir() {
+                    Err(ERRNO_IS_DIRECTORY)
+                } else {
+                    match o.open(&hp) {
+                        Ok(file) => Ok(Open::Ms { file, path: hp }),
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(ERRNO_FILE_ALREADY_EXISTS),
+                        Err(_) => Err(ERRNO_FILE_NOT_FOUND),
+                    }
+                }
+            }
+        },
+    };
+    match r {
+        Ok(o) => {
+            c.k.io.fds.insert(fd, o);
+            c.ret(fd);
+        }
+        Err(e) => c.ret(e),
+    }
+}
+
+fn sceIoClose(c: &mut Ctx) {
+    let fd = c.arg(0);
+    match c.k.io.fds.remove(&fd) {
+        Some(_) => c.ret(0),
+        None if fd <= STDERR => c.ret(0),
+        None => c.ret(ERRNO_INVALID_FILE_DESCRIPTOR),
+    }
+}
+
+fn sceIoRead(c: &mut Ctx) {
+    let (fd, buf, size) = (c.arg(0), c.arg(1), c.arg(2) as usize);
+    let Some(o) = c.k.io.fds.get_mut(&fd) else {
+        return c.ret(if fd == STDIN { 0 } else { ERRNO_INVALID_FILE_DESCRIPTOR });
+    };
+    let Some(dst) = c.mem.slice_mut(buf) else { return c.ret(ERRNO_INVALID_ARGUMENT) };
+    let size = size.min(dst.len());
+    let n = match o {
+        Open::Umd { entry, pos } => {
+            let n = c.k.io.umd.as_mut().map_or(0, |u| u.read(entry, *pos, &mut dst[..size]));
+            *pos += n as u64;
+            n
+        }
+        Open::Ms { file, .. } => {
+            let mut done = 0;
+            while done < size {
+                match file.read(&mut dst[done..size]) {
+                    Ok(0) | Err(_) => break,
+                    Ok(k) => done += k,
+                }
+            }
+            done
+        }
+        _ => return c.ret(ERRNO_INVALID_FILE_DESCRIPTOR),
+    };
+    c.ret(n as u32);
+}
+
+fn sceIoWrite(c: &mut Ctx) {
+    let (fd, buf, size) = (c.arg(0), c.arg(1), c.arg(2) as usize);
+    let data = c.mem.read_bytes(buf, size);
+    if fd == STDOUT || fd == STDERR {
+        let s = String::from_utf8_lossy(&data).into_owned();
+        c.k.write_tty(&s);
+        return c.ret(data.len() as u32);
+    }
+    match c.k.io.fds.get_mut(&fd) {
+        Some(Open::Ms { file, .. }) => match file.write_all(&data) {
+            Ok(()) => c.ret(data.len() as u32),
+            Err(_) => c.ret(ERRNO_INVALID_ARGUMENT),
+        },
+        Some(Open::Umd { .. }) => c.ret(ERRNO_READ_ONLY),
+        _ => c.ret(ERRNO_INVALID_FILE_DESCRIPTOR),
+    }
+}
+
+fn seek(c: &mut Ctx, fd: u32, off: i64, whence: u32) -> Result<u64, u32> {
+    let o = c.k.io.fds.get_mut(&fd).ok_or(ERRNO_INVALID_FILE_DESCRIPTOR)?;
+    match o {
+        Open::Umd { entry, pos } => {
+            let base = match whence {
+                0 => 0,
+                1 => *pos as i64,
+                2 => entry.size as i64,
+                _ => return Err(ERRNO_INVALID_ARGUMENT),
+            };
+            let n = base.checked_add(off).filter(|v| *v >= 0).ok_or(ERRNO_INVALID_ARGUMENT)?;
+            *pos = n as u64;
+            Ok(*pos)
+        }
+        Open::Ms { file, .. } => {
+            let s = match whence {
+                0 if off >= 0 => SeekFrom::Start(off as u64),
+                1 => SeekFrom::Current(off),
+                2 => SeekFrom::End(off),
+                _ => return Err(ERRNO_INVALID_ARGUMENT),
+            };
+            file.seek(s).map_err(|_| ERRNO_INVALID_ARGUMENT)
+        }
+        _ => Err(ERRNO_INVALID_FILE_DESCRIPTOR),
+    }
+}
+
+/// sceIoLseek(fd, SceOff offset, whence): the 64-bit offset is in a2:a3, whence in t0.
+fn sceIoLseek(c: &mut Ctx) {
+    let (fd, off, whence) = (c.arg(0), c.arg64(2) as i64, c.arg(4));
+    match seek(c, fd, off, whence) {
+        Ok(v) => c.ret64(v),
+        Err(e) => c.ret64(e as i32 as i64 as u64),
+    }
+}
+
+fn sceIoLseek32(c: &mut Ctx) {
+    let (fd, off, whence) = (c.arg(0), c.arg(1) as i32 as i64, c.arg(2));
+    match seek(c, fd, off, whence) {
+        Ok(v) => c.ret(v as u32),
+        Err(e) => c.ret(e),
+    }
+}
+
+fn sceIoDopen(c: &mut Ctx) {
+    let path = c.str_arg(0);
+    let io = &mut c.k.io;
+    let Some(fd) = io.alloc_fd() else { return c.ret(ERRNO_TOO_MANY_OPEN_SYSTEM_FILES) };
+    let r = match io.resolve(&path) {
+        None => Err(ERRNO_DEVICE_NOT_FOUND),
+        Some(Dev::Umd(p)) => match io.umd.as_mut() {
+            Some(u) => match u.find(&p) {
+                Some(e) if e.dir => Ok(Open::UmdDir { entries: u.list(&e), next: 0 }),
+                Some(_) => Err(ERRNO_NOT_DIRECTORY),
+                None => Err(ERRNO_FILE_NOT_FOUND),
+            },
+            None => Err(ERRNO_DEVICE_NOT_FOUND),
+        },
+        Some(Dev::Ms(p)) => match io.ms_path(&p).map(fs::read_dir) {
+            Some(Ok(rd)) => {
+                let mut entries: Vec<(String, fs::Metadata)> = rd
+                    .filter_map(|e| e.ok())
+                    .filter_map(|e| Some((e.file_name().to_string_lossy().into_owned(), e.metadata().ok()?)))
+                    .collect();
+                entries.sort_by(|a, b| a.0.cmp(&b.0));
+                Ok(Open::MsDir { entries, next: 0 })
+            }
+            Some(Err(_)) => Err(ERRNO_FILE_NOT_FOUND),
+            None => Err(ERRNO_DEVICE_NOT_FOUND),
+        },
+    };
+    match r {
+        Ok(o) => {
+            c.k.io.fds.insert(fd, o);
+            c.ret(fd);
+        }
+        Err(e) => c.ret(e),
+    }
+}
+
+/// SceIoStat (pspiofilemgr_stat.h): mode, attr, size (s64), ctime, atime, mtime
+/// (ScePspDateTime, 16 bytes each), private[6]. 88 bytes.
+fn write_stat(mem: &mut Memory, p: u32, dir: bool, size: u64, lba: u32) {
+    let mut b = [0u8; 88];
+    // FIO_S_IFDIR 0x1000 / FIO_S_IFREG 0x2000, plus rwx for everyone (0777).
+    let mode: u32 = if dir { 0x1000 } else { 0x2000 } | 0o777;
+    // FIO_SO_IFDIR 0x10 / FIO_SO_IFREG 0x20, plus rwx (7).
+    let attr: u32 = if dir { 0x10 } else { 0x20 } | 7;
+    b[0..4].copy_from_slice(&mode.to_le_bytes());
+    b[4..8].copy_from_slice(&attr.to_le_bytes());
+    b[8..16].copy_from_slice(&size.to_le_bytes());
+    // st_private[0]: a UMD file's first sector.
+    b[64..68].copy_from_slice(&lba.to_le_bytes());
+    mem.write_bytes(p, &b);
+}
+
+fn sceIoDread(c: &mut Ctx) {
+    let (fd, p) = (c.arg(0), c.arg(1));
+    let next = match c.k.io.fds.get_mut(&fd) {
+        Some(Open::UmdDir { entries, next }) => entries.get(*next).map(|e| {
+            *next += 1;
+            (e.name.clone(), e.dir, e.size as u64, e.lba)
+        }),
+        Some(Open::MsDir { entries, next }) => entries.get(*next).map(|(n, m)| {
+            *next += 1;
+            (n.clone(), m.is_dir(), m.len(), 0)
+        }),
+        _ => return c.ret(ERRNO_INVALID_FILE_DESCRIPTOR),
+    };
+    match next {
+        Some((name, dir, size, lba)) => {
+            // SceIoDirent: the stat, then d_name[256].
+            write_stat(c.mem, p, dir, size, lba);
+            c.mem.write_cstr(p + 88, &name, 256);
+            c.ret(1);
+        }
+        None => c.ret(0),
+    }
+}
+
+fn sceIoDclose(c: &mut Ctx) {
+    let fd = c.arg(0);
+    match c.k.io.fds.remove(&fd) {
+        Some(Open::UmdDir { .. } | Open::MsDir { .. }) => c.ret(0),
+        Some(o) => {
+            c.k.io.fds.insert(fd, o);
+            c.ret(ERRNO_INVALID_FILE_DESCRIPTOR)
+        }
+        None => c.ret(ERRNO_INVALID_FILE_DESCRIPTOR),
+    }
+}
+
+fn sceIoGetstat(c: &mut Ctx) {
+    let (path, p) = (c.str_arg(0), c.arg(1));
+    let io = &mut c.k.io;
+    let r = match io.resolve(&path) {
+        None => None,
+        Some(Dev::Umd(rest)) => io.umd.as_mut().and_then(|u| u.find(&rest)).map(|e| (e.dir, e.size as u64, e.lba)),
+        Some(Dev::Ms(rest)) => io.ms_path(&rest).and_then(|hp| fs::metadata(hp).ok()).map(|m| (m.is_dir(), m.len(), 0)),
+    };
+    match r {
+        Some((dir, size, lba)) => {
+            write_stat(c.mem, p, dir, size, lba);
+            c.ret(0);
+        }
+        None => c.ret(ERRNO_FILE_NOT_FOUND),
+    }
+}
+
+fn sceIoChdir(c: &mut Ctx) {
+    let path = c.str_arg(0);
+    match c.k.io.resolve(&path) {
+        Some(Dev::Umd(rest)) => {
+            let dev = if path.contains(':') {
+                path.split_once(':').unwrap().0.to_string()
+            } else {
+                c.k.io.cwd.split_once(':').map_or("disc0".into(), |d| d.0.into())
+            };
+            c.k.io.cwd = format!("{dev}:{rest}");
+            c.ret(0);
+        }
+        Some(Dev::Ms(rest)) => {
+            let dev = if path.contains(':') {
+                path.split_once(':').unwrap().0.to_string()
+            } else {
+                c.k.io.cwd.split_once(':').map_or("ms0".into(), |d| d.0.into())
+            };
+            c.k.io.cwd = format!("{dev}:{rest}");
+            c.ret(0);
+        }
+        None => c.ret(ERRNO_DEVICE_NOT_FOUND),
+    }
+}
+
+/// Runs `f` on the host path of a memory stick path; UMD paths are read-only.
+fn ms_op(c: &mut Ctx, path: &str, f: impl FnOnce(PathBuf) -> std::io::Result<()>, not_found: u32) {
+    match c.k.io.resolve(path) {
+        Some(Dev::Ms(rest)) => match c.k.io.ms_path(&rest) {
+            Some(hp) => match f(hp) {
+                Ok(()) => c.ret(0),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => c.ret(ERRNO_FILE_ALREADY_EXISTS),
+                Err(_) => c.ret(not_found),
+            },
+            None => c.ret(ERRNO_DEVICE_NOT_FOUND),
+        },
+        Some(Dev::Umd(_)) => c.ret(ERRNO_READ_ONLY),
+        None => c.ret(ERRNO_DEVICE_NOT_FOUND),
+    }
+}
+
+fn sceIoMkdir(c: &mut Ctx) {
+    let path = c.str_arg(0);
+    ms_op(c, &path, fs::create_dir, ERRNO_FILE_NOT_FOUND);
+}
+
+fn sceIoRmdir(c: &mut Ctx) {
+    let path = c.str_arg(0);
+    ms_op(c, &path, fs::remove_dir, ERRNO_FILE_NOT_FOUND);
+}
+
+fn sceIoRemove(c: &mut Ctx) {
+    let path = c.str_arg(0);
+    ms_op(c, &path, fs::remove_file, ERRNO_FILE_NOT_FOUND);
+}
+
+fn sceIoRename(c: &mut Ctx) {
+    let (from, to) = (c.str_arg(0), c.str_arg(1));
+    let target = match c.k.io.resolve(&to) {
+        Some(Dev::Ms(rest)) => c.k.io.ms_path(&rest),
+        _ => None,
+    };
+    let Some(target) = target else { return c.ret(ERRNO_INVALID_ARGUMENT) };
+    ms_op(c, &from, move |p| fs::rename(p, target), ERRNO_FILE_NOT_FOUND);
+}
+
+/// Device controls: none are implemented yet (each title's needs are logged by --trace-hle).
+fn sceIoDevctl(c: &mut Ctx) {
+    c.ret(0);
+}
+
+fn sceIoIoctl(c: &mut Ctx) {
+    c.ret(0);
+}
+
+/// A printf for the kernel's own printing functions: %d %i %u %x %X %p %c %s %%, with flags,
+/// width and precision for the integers and strings. `args` are the words after the format.
+pub fn format(fmt: &str, args: &[u32], mem: &Memory) -> String {
+    let mut out = String::new();
+    let mut it = fmt.chars().peekable();
+    let mut ai = 0;
+    let mut next = || {
+        let v = args.get(ai).copied().unwrap_or(0);
+        ai += 1;
+        v
+    };
+    while let Some(ch) = it.next() {
+        if ch != '%' {
+            out.push(ch);
+            continue;
+        }
+        let mut flags = String::new();
+        while let Some(&f) = it.peek() {
+            if "-0 +#".contains(f) {
+                flags.push(f);
+                it.next();
+            } else {
+                break;
+            }
+        }
+        let mut width = 0usize;
+        while let Some(d) = it.peek().and_then(|c| c.to_digit(10)) {
+            width = width * 10 + d as usize;
+            it.next();
+        }
+        let mut prec = None;
+        if it.peek() == Some(&'.') {
+            it.next();
+            let mut p = 0;
+            while let Some(d) = it.peek().and_then(|c| c.to_digit(10)) {
+                p = p * 10 + d as usize;
+                it.next();
+            }
+            prec = Some(p);
+        }
+        while matches!(it.peek(), Some('l' | 'h')) {
+            it.next();
+        }
+        let Some(conv) = it.next() else { break };
+        let body = match conv {
+            'd' | 'i' => (next() as i32).to_string(),
+            'u' => next().to_string(),
+            'x' => format!("{:x}", next()),
+            'X' => format!("{:X}", next()),
+            'p' => format!("0x{:08x}", next()),
+            'c' => char::from(next() as u8).to_string(),
+            's' => {
+                let s = mem.cstr(next(), 4096);
+                match prec {
+                    Some(p) => s.chars().take(p).collect(),
+                    None => s,
+                }
+            }
+            '%' => "%".into(),
+            other => format!("%{other}"),
+        };
+        let pad = width.saturating_sub(body.chars().count());
+        if flags.contains('-') {
+            out.push_str(&body);
+            out.extend(std::iter::repeat_n(' ', pad));
+        } else if flags.contains('0') && "diuxX".contains(conv) {
+            let (sign, digits) = if let Some(d) = body.strip_prefix('-') { ("-", d) } else { ("", body.as_str()) };
+            out.push_str(sign);
+            out.extend(std::iter::repeat_n('0', pad));
+            out.push_str(digits);
+        } else {
+            out.extend(std::iter::repeat_n(' ', pad));
+            out.push_str(&body);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths() {
+        assert_eq!(normalize("/PSP_GAME//SYSDIR/./../USRDIR/"), "/PSP_GAME/USRDIR");
+        let io = Io { cwd: "disc0:/PSP_GAME/USRDIR".into(), ..Default::default() };
+        assert!(matches!(io.resolve("data/a.bin"), Some(Dev::Umd(p)) if p == "/PSP_GAME/USRDIR/data/a.bin"));
+        assert!(matches!(io.resolve("/x"), Some(Dev::Umd(p)) if p == "/x"));
+        assert!(matches!(io.resolve("ms0:/PSP/SAVEDATA"), Some(Dev::Ms(p)) if p == "/PSP/SAVEDATA"));
+        assert!(matches!(io.resolve("umd0:"), Some(Dev::Umd(p)) if p == "/"));
+        assert!(io.resolve("flash0:/kd/loadcore.prx").is_none());
+    }
+
+    #[test]
+    fn printf() {
+        let mut mem = Memory::new();
+        mem.write_cstr(0x0880_0000, "kumquat", 16);
+        assert_eq!(
+            format("%d|%5d|%-4x|%04X|%s|%.3s|%c%%", &[(-5i32) as u32, 42, 0xab, 0xbe, 0x0880_0000, 0x0880_0000, b'!' as u32], &mem),
+            "-5|   42|ab  |00BE|kumquat|kum|!%"
+        );
+    }
+}

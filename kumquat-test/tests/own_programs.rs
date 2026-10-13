@@ -1,0 +1,71 @@
+//! Kumquat's own test programs (tests/roms, MIT, committed in tests/roms/bin): each is
+//! self-checking and must print "<suite>: N/N passed" with no FAIL line, and the committed
+//! builds must match their sources.
+
+use std::path::Path;
+
+fn check(name: &str, max_frames: u32) {
+    let path = kumquat_test::own_roms().join(format!("{name}.pbp"));
+    let (psp, s) = kumquat_test::run_test_program(&path, max_frames).unwrap();
+    assert!(psp.exit().is_none(), "{name}: stopped: {:?}\n{}", psp.exit(), psp.tty());
+    let s = s.unwrap_or_else(|| panic!("{name}: no summary line\n{}", psp.tty()));
+    assert!(s.all_passed(), "{name}: {}/{}\n{}", s.passed, s.total, psp.tty());
+    assert!(psp.kernel.missing.is_empty(), "{name}: called functions Kumquat lacks: {:?}", psp.kernel.missing);
+}
+
+#[test]
+fn hello() {
+    check("hello", 10);
+}
+
+/// The M0 exit: hello.pbp's first TTY line arrives through an HLE sceIoWrite on stdout.
+#[test]
+fn hello_prints_through_sceiowrite() {
+    let path = kumquat_test::own_roms().join("hello.pbp");
+    let mut psp = kumquat_test::open(&path).unwrap();
+    psp.kernel.trace = Some(Vec::new());
+    for _ in 0..5 {
+        psp.run_frame();
+    }
+    assert_eq!(psp.tty().lines().next(), Some("hello from kumquat"));
+    let first_write = psp.kernel.trace.as_ref().unwrap().iter().find(|l| l.contains("sceIoWrite(")).cloned().unwrap();
+    assert!(first_write.contains("sceIoWrite(0x1, "), "{first_write}");
+    assert!(first_write.ends_with(&format!("= {:#x}", "hello from kumquat\n".len())), "{first_write}");
+}
+
+/// tests/roms/bin/MANIFEST lists the SHA-1 of every source and of every built program
+/// (scripts/build-test-roms.sh). A stale build fails here: rebuild and commit bin/.
+#[test]
+fn own_roms_are_current() {
+    let roms = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/roms");
+    let manifest = std::fs::read_to_string(roms.join("bin/MANIFEST")).unwrap();
+    let mut listed = Vec::new();
+    for line in manifest.lines() {
+        let (sha, file) = line.split_once("  ").unwrap();
+        let bytes = std::fs::read(roms.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert_eq!(
+            sha1_smol::Sha1::from(&bytes).digest().to_string(),
+            sha,
+            "{file} changed: rebuild tests/roms (scripts/build-test-roms.sh)"
+        );
+        listed.push(file.to_string());
+    }
+    // Every source is listed.
+    fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                if p.file_name().unwrap() != "bin" {
+                    walk(&p, base, out);
+                }
+            } else if p.file_name().unwrap() != "expected.txt" {
+                out.push(p.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    let mut sources = Vec::new();
+    walk(&roms, &roms, &mut sources);
+    for s in sources {
+        assert!(listed.contains(&s), "{s} is not in tests/roms/bin/MANIFEST: rebuild tests/roms");
+    }
+}

@@ -1,0 +1,20 @@
+[package]
+name = "kumquat-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+description = "Kumquat's PSP emulator core: Allegrex, memory, image readers, ELF/PRX loader, HLE kernel by NID. No dependencies by default."
+
+[dependencies]
+miniz_oxide = { version = "0.9", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+bincode = { version = "1.3", optional = true }
+
+[features]
+default = []
+# CSO (CISO v1) images: raw deflate blocks through miniz_oxide (MIT/Zlib/Apache-2.0).
+cso = ["miniz_oxide"]
+# Save states via serde + bincode. Off by default so the core stays dependency-free.
+savestate = ["serde", "bincode"]

@@ -1,0 +1,240 @@
+//! The PSP's memory as user code sees it (psdevwiki "Memory map"): the scratchpad, 2 MB of VRAM
+//! and 32 MB of main RAM (a PSP-1000), the low 8 MB of which is the kernel's. Every segment
+//! (0x0..., 0x4... uncached, 0x8... kernel cached, 0xA... kernel uncached) folds onto the same
+//! physical map with `addr & 0x1FFF_FFFF`. Hardware registers are not emulated: the HLE kernel
+//! owns the hardware, so a game that pokes them reads 0 and its writes are dropped (and counted).
+
+pub const SCRATCH_BASE: u32 = 0x0001_0000;
+pub const SCRATCH_SIZE: u32 = 0x4000;
+pub const VRAM_BASE: u32 = 0x0400_0000;
+pub const VRAM_SIZE: u32 = 0x20_0000;
+pub const RAM_BASE: u32 = 0x0800_0000;
+pub const RAM_SIZE: u32 = 0x200_0000;
+/// The user partition (partition 2): RAM above the kernel's 8 MB.
+pub const USER_BASE: u32 = 0x0880_0000;
+pub const USER_END: u32 = RAM_BASE + RAM_SIZE;
+
+/// An access that hit nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unmapped(pub u32);
+
+#[derive(Clone)]
+pub struct Memory {
+    pub ram: Vec<u8>,
+    pub vram: Vec<u8>,
+    pub scratch: Vec<u8>,
+    /// Loads and stores that reached a hardware register (or nothing): counted, not emulated.
+    pub io_reads: u64,
+    pub io_writes: u64,
+}
+
+impl Default for Memory {
+    fn default() -> Memory {
+        Memory::new()
+    }
+}
+
+/// Where a physical address lands: the region's buffer index and the offset in it.
+#[derive(Clone, Copy)]
+enum Region {
+    Ram(usize),
+    Vram(usize),
+    Scratch(usize),
+    None,
+}
+
+#[inline(always)]
+fn region(addr: u32) -> Region {
+    let p = addr & 0x1FFF_FFFF;
+    if p.wrapping_sub(RAM_BASE) < RAM_SIZE {
+        Region::Ram((p - RAM_BASE) as usize)
+    } else if p & 0xFF80_0000 == VRAM_BASE {
+        // VRAM is mirrored four times through 0x04000000-0x047FFFFF (the upper mirrors are the
+        // swizzled views on hardware; flat here until a title needs them).
+        Region::Vram((p & (VRAM_SIZE - 1)) as usize)
+    } else if p.wrapping_sub(SCRATCH_BASE) < SCRATCH_SIZE {
+        Region::Scratch((p - SCRATCH_BASE) as usize)
+    } else {
+        Region::None
+    }
+}
+
+impl Memory {
+    pub fn new() -> Memory {
+        Memory {
+            ram: vec![0; RAM_SIZE as usize],
+            vram: vec![0; VRAM_SIZE as usize],
+            scratch: vec![0; SCRATCH_SIZE as usize],
+            io_reads: 0,
+            io_writes: 0,
+        }
+    }
+
+    /// The bytes behind `addr` to the end of its region, or `None` if nothing is there.
+    #[inline]
+    pub fn slice(&self, addr: u32) -> Option<&[u8]> {
+        match region(addr) {
+            Region::Ram(o) => Some(&self.ram[o..]),
+            Region::Vram(o) => Some(&self.vram[o..]),
+            Region::Scratch(o) => Some(&self.scratch[o..]),
+            Region::None => None,
+        }
+    }
+
+    #[inline]
+    pub fn slice_mut(&mut self, addr: u32) -> Option<&mut [u8]> {
+        match region(addr) {
+            Region::Ram(o) => Some(&mut self.ram[o..]),
+            Region::Vram(o) => Some(&mut self.vram[o..]),
+            Region::Scratch(o) => Some(&mut self.scratch[o..]),
+            Region::None => None,
+        }
+    }
+
+    /// `true` if `len` bytes at `addr` are all memory.
+    pub fn valid(&self, addr: u32, len: u32) -> bool {
+        self.slice(addr).is_some_and(|s| s.len() >= len as usize)
+    }
+
+    #[inline(always)]
+    pub fn read32(&mut self, addr: u32) -> u32 {
+        match region(addr) {
+            Region::Ram(o) if o + 4 <= self.ram.len() => u32::from_le_bytes(self.ram[o..o + 4].try_into().unwrap()),
+            Region::Vram(o) if o + 4 <= self.vram.len() => u32::from_le_bytes(self.vram[o..o + 4].try_into().unwrap()),
+            Region::Scratch(o) if o + 4 <= self.scratch.len() => u32::from_le_bytes(self.scratch[o..o + 4].try_into().unwrap()),
+            _ => {
+                self.io_reads += 1;
+                0
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub fn read16(&mut self, addr: u32) -> u16 {
+        match self.slice(addr) {
+            Some(s) if s.len() >= 2 => u16::from_le_bytes([s[0], s[1]]),
+            _ => {
+                self.io_reads += 1;
+                0
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub fn read8(&mut self, addr: u32) -> u8 {
+        match self.slice(addr) {
+            Some(s) => s[0],
+            None => {
+                self.io_reads += 1;
+                0
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub fn write32(&mut self, addr: u32, v: u32) {
+        match self.slice_mut(addr) {
+            Some(s) if s.len() >= 4 => s[..4].copy_from_slice(&v.to_le_bytes()),
+            _ => self.io_writes += 1,
+        }
+    }
+
+    #[inline(always)]
+    pub fn write16(&mut self, addr: u32, v: u16) {
+        match self.slice_mut(addr) {
+            Some(s) if s.len() >= 2 => s[..2].copy_from_slice(&v.to_le_bytes()),
+            _ => self.io_writes += 1,
+        }
+    }
+
+    #[inline(always)]
+    pub fn write8(&mut self, addr: u32, v: u8) {
+        match self.slice_mut(addr) {
+            Some(s) => s[0] = v,
+            None => self.io_writes += 1,
+        }
+    }
+
+    /// Copies `len` bytes out of guest memory (short if the range leaves its region).
+    pub fn read_bytes(&self, addr: u32, len: usize) -> Vec<u8> {
+        match self.slice(addr) {
+            Some(s) => s[..len.min(s.len())].to_vec(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Copies `data` into guest memory; returns false (and writes nothing) if it does not fit.
+    pub fn write_bytes(&mut self, addr: u32, data: &[u8]) -> bool {
+        match self.slice_mut(addr) {
+            Some(s) if s.len() >= data.len() => {
+                s[..data.len()].copy_from_slice(data);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Fills `len` bytes at `addr` with `v`; false if the range is not all memory.
+    pub fn fill(&mut self, addr: u32, v: u8, len: usize) -> bool {
+        match self.slice_mut(addr) {
+            Some(s) if s.len() >= len => {
+                s[..len].fill(v);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A NUL-terminated string at `addr` (at most `max` bytes, lossy UTF-8).
+    pub fn cstr(&self, addr: u32, max: usize) -> String {
+        match self.slice(addr) {
+            Some(s) => {
+                let s = &s[..max.min(s.len())];
+                let end = s.iter().position(|&b| b == 0).unwrap_or(s.len());
+                String::from_utf8_lossy(&s[..end]).into_owned()
+            }
+            None => String::new(),
+        }
+    }
+
+    /// Writes `s` and a NUL at `addr`, truncated to `max` bytes including the NUL.
+    pub fn write_cstr(&mut self, addr: u32, s: &str, max: usize) {
+        if max == 0 {
+            return;
+        }
+        let b = s.as_bytes();
+        let n = b.len().min(max - 1);
+        let mut v = b[..n].to_vec();
+        v.push(0);
+        self.write_bytes(addr, &v);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn segments_fold_onto_one_map() {
+        let mut m = Memory::new();
+        m.write32(0x0880_0000, 0x1234_5678);
+        assert_eq!(m.read32(0x4880_0000), 0x1234_5678);
+        assert_eq!(m.read32(0x8880_0000), 0x1234_5678);
+        assert_eq!(m.read16(0x0880_0002), 0x1234);
+        m.write8(0x0400_0001, 7);
+        assert_eq!(m.read8(0x4420_0001), 7, "VRAM mirror");
+        m.write32(0x0001_3FFC, 9);
+        assert_eq!(m.read32(0x0001_3FFC), 9);
+        assert_eq!(m.read32(0x1C00_0000), 0);
+        assert_eq!(m.io_reads, 1);
+    }
+
+    #[test]
+    fn strings() {
+        let mut m = Memory::new();
+        m.write_cstr(0x0880_0000, "ms0:/PSP", 64);
+        assert_eq!(m.cstr(0x0880_0000, 64), "ms0:/PSP");
+        m.write_cstr(0x0880_0000, "abcdef", 4);
+        assert_eq!(m.cstr(0x0880_0000, 64), "abc");
+    }
+}

@@ -1,0 +1,169 @@
+//! Unit checks of the pipeline model and the Allegrex extras. The instruction-by-instruction
+//! gate is the own CPU test programs (tests/roms, M1).
+
+use super::*;
+
+const BASE: u32 = 0x0880_0000;
+
+/// Loads `code` at BASE and runs it until it hits `break`.
+fn run(code: &[u32], setup: impl FnOnce(&mut Cpu)) -> Cpu {
+    let mut mem = Memory::new();
+    for (i, w) in code.iter().enumerate() {
+        mem.write32(BASE + 4 * i as u32, *w);
+    }
+    mem.write32(BASE + 4 * code.len() as u32, 0x0000_000D);
+    let mut cpu = Cpu::default();
+    setup(&mut cpu);
+    cpu.jump(BASE);
+    match cpu.run(&mut mem, 1000) {
+        Stop::Break(_) => cpu,
+        s => panic!("stopped with {s:?} at {:08x}", cpu.pc),
+    }
+}
+
+fn addiu(rt: u32, rs: u32, imm: i16) -> u32 {
+    0x2400_0000 | rs << 21 | rt << 16 | imm as u16 as u32
+}
+
+#[test]
+fn branch_delay_slot_runs() {
+    // beq zero, zero, +2 ; addiu v0, zero, 1 (slot) ; addiu v0, v0, 10 (skipped) ; addiu v1, zero, 2
+    let cpu = run(&[0x1000_0002, addiu(2, 0, 1), addiu(2, 2, 10), addiu(3, 0, 2)], |_| {});
+    assert_eq!(cpu.r[2], 1);
+    assert_eq!(cpu.r[3], 2);
+}
+
+#[test]
+fn branch_likely_not_taken_nullifies_its_slot() {
+    // beql zero, a0 (a0 = 1: not taken), +2 ; addiu v0, zero, 1 (nullified) ; addiu v1, zero, 2
+    let cpu = run(&[0x5004_0002, addiu(2, 0, 1), addiu(3, 0, 2)], |c| c.r[4] = 1);
+    assert_eq!(cpu.r[2], 0);
+    assert_eq!(cpu.r[3], 2);
+}
+
+#[test]
+fn branch_likely_taken_runs_its_slot() {
+    // bnel zero, a0, +2 ; addiu v0, zero, 1 (slot) ; addiu v0, v0, 10 (skipped) ; nop
+    let cpu = run(&[0x5404_0002, addiu(2, 0, 1), addiu(2, 2, 10), 0], |c| c.r[4] = 1);
+    assert_eq!(cpu.r[2], 1);
+}
+
+#[test]
+fn no_load_delay() {
+    // lw v0, 0(a0) ; addu v1, v0, zero
+    let mut mem = Memory::new();
+    mem.write32(BASE, 0x8C82_0000);
+    mem.write32(BASE + 4, 0x0040_1821);
+    mem.write32(BASE + 8, 0x0000_000D);
+    mem.write32(BASE + 0x100, 0xCAFE);
+    let mut cpu = Cpu::default();
+    cpu.r[4] = BASE + 0x100;
+    cpu.jump(BASE);
+    assert_eq!(cpu.run(&mut mem, 10), Stop::Break(0));
+    assert_eq!(cpu.r[3], 0xCAFE);
+}
+
+#[test]
+fn allegrex_extras() {
+    let cpu = run(
+        &[
+            0x7C04_1420,           // seb v0, a0
+            0x7C04_1E20,           // seh v1, a0
+            0x7C04_4520,           // bitrev t0, a0
+            0x7C04_48A0,           // wsbh t1, a0
+            0x7C04_50E0,           // wsbw t2, a0
+            0x0080_5816,           // clz t3, a0
+            0x0080_6017,           // clo t4, a0
+            0x7C8D_3A00,           // ext t5, a0, 8, 8
+            0x0085_702C,           // max t6, a0, a1
+            0x0085_782D,           // min t7, a0, a1
+            0x0020_8202 | 4 << 16, // rotr s0, a0, 8
+        ],
+        |c| {
+            c.r[4] = 0x1234_8681;
+            c.r[5] = 5;
+        },
+    );
+    assert_eq!(cpu.r[2], 0xFFFF_FF81);
+    assert_eq!(cpu.r[3], 0xFFFF_8681);
+    assert_eq!(cpu.r[8], 0x8161_2C48);
+    assert_eq!(cpu.r[9], 0x3412_8186);
+    assert_eq!(cpu.r[10], 0x8186_3412);
+    assert_eq!(cpu.r[11], 3);
+    assert_eq!(cpu.r[12], 0);
+    assert_eq!(cpu.r[13], 0x86);
+    assert_eq!(cpu.r[14], 0x1234_8681);
+    assert_eq!(cpu.r[15], 5);
+    assert_eq!(cpu.r[16], 0x8112_3486);
+}
+
+#[test]
+fn ins_and_madd() {
+    let cpu = run(
+        &[
+            0x7CA4_5A04, // ins a0, a1, 8, 4 (msb 11)
+            0x0085_001C, // madd a0, a1  (after ins)
+        ],
+        |c| {
+            c.r[4] = 0xFFFF_FFFF;
+            c.r[5] = 0x5;
+            c.hi = 0;
+            c.lo = 1;
+        },
+    );
+    assert_eq!(cpu.r[4], 0xFFFF_F5FF);
+    // hi:lo = 1 + (-2561 * 5)
+    assert_eq!((cpu.hi as u64) << 32 | cpu.lo as u64, (1i64 + (0xFFFF_F5FFu32 as i32 as i64) * 5) as u64);
+}
+
+#[test]
+fn syscall_stops_past_itself() {
+    let mut mem = Memory::new();
+    // jr ra ; syscall 0x1234
+    mem.write32(BASE, 0x03E0_0008);
+    mem.write32(BASE + 4, 0x0000_000C | 0x1234 << 6);
+    let mut cpu = Cpu::default();
+    cpu.r[31] = BASE + 0x40;
+    cpu.jump(BASE);
+    assert_eq!(cpu.run(&mut mem, 10), Stop::Syscall(0x1234));
+    assert_eq!(cpu.pc, BASE + 0x40);
+    assert_eq!(cpu.next_pc, BASE + 0x44);
+}
+
+#[test]
+fn misaligned_load_faults_at_the_instruction() {
+    let mut mem = Memory::new();
+    mem.write32(BASE, 0x8C82_0001); // lw v0, 1(a0)
+    let mut cpu = Cpu::default();
+    cpu.r[4] = BASE + 0x100;
+    cpu.jump(BASE);
+    match cpu.run(&mut mem, 10) {
+        Stop::Fault(f) => {
+            assert_eq!(f.exc, Exc::AdEL);
+            assert_eq!(f.pc, BASE);
+            assert_eq!(f.addr, BASE + 0x101);
+        }
+        s => panic!("{s:?}"),
+    }
+    assert_eq!(cpu.pc, BASE);
+}
+
+#[test]
+fn fpu_basics() {
+    let cpu = run(
+        &[
+            0x4600_1080, // add.s f2, f2, f0   (fd=2 fs=2 ft=0)
+            0x4600_1103, // div.s f4, f2, f0
+            0x4600_1124, // cvt.w.s f4, f2
+            0x4600_103C, // c.lt.s f2, f0
+            0x4404_2000, // mfc1 a0, f4
+        ],
+        |c| {
+            c.fpu.f[0] = 2.0f32.to_bits();
+            c.fpu.f[2] = 1.5f32.to_bits();
+        },
+    );
+    assert_eq!(f32::from_bits(cpu.fpu.f[2]), 3.5);
+    assert_eq!(cpu.r[4], 4, "3.5 rounds to even");
+    assert!(!cpu.fpu.cond());
+}

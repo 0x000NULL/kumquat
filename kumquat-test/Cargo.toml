@@ -1,0 +1,27 @@
+[package]
+name = "kumquat-test"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+description = "Kumquat's headless harness for kumquat-core: boot an image, run N frames, hash and dump the picture, check test programs."
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "kumquat-test"
+path = "src/main.rs"
+
+[dependencies]
+kumquat-core = { path = "../kumquat-core", features = ["cso"] }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+png = "0.18"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+
+[dev-dependencies]
+sha1_smol = "1"

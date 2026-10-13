@@ -1,0 +1,50 @@
+# Compatibility
+
+Every test program and title with its result. Per-game hacks need a justification here first.
+
+## Own test programs (tests/roms, MIT)
+
+| Program | What it checks | Result |
+|---|---|---|
+| hello | newlib start-up through the HLE (module_start, threads, LwMutex, sysmem, stdio), TTY through sceIoWrite, a framebuffer through sceDisplay | 4/4 pass (M0) |
+
+## Public test suites
+
+None used yet (docs/CLEAN-ROOM.md "Test suites").
+
+## Titles (KUMQUAT_ROMS)
+
+| Title | Boot executable | Result |
+|---|---|---|
+| Lumines | not checked yet (images owed) | — |
+| Patapon | not checked yet | — |
+| Daxter | not checked yet | — |
+| Tekken: Dark Resurrection | not checked yet | — |
+| Crisis Core: Final Fantasy VII | not checked yet | — |
+| Grand Theft Auto: Liberty City Stories | not checked yet | — |
+
+Encrypted-only titles (an `~PSP` EBOOT.BIN and no plain BOOT.BIN) are listed here and reported
+as found; Kumquat never decrypts.
+
+## CPU
+
+Behaviour taken from the MIPS32 description and not yet confirmed on hardware (documented
+exclusions until a hardware recording settles them):
+- DIV/DIVU by zero leave the R3000's results (HI = dividend, LO = -1 or 1).
+- FCR0 reads 0.
+- FPU conversions of NaN and out-of-range values give 0x7FFFFFFF; denormals are IEEE (no flush).
+- INS with msb < pos leaves rt unchanged.
+- The caches are not emulated (CACHE is a no-op; the kernel's cache calls only return).
+
+## Kernel
+
+- sceKernelDevkitVersion reports 6.60 (0x06060010), so no title finds the system too old.
+- The wall clock (sceKernelLibcTime) starts at 2008-01-01 00:00:00 UTC at boot, for determinism.
+- System parameters: English, cross confirms, 12-hour clock, MM/DD/YYYY, UTC.
+- UIDs are odd and increasing from 0x00100001.
+- sceKernelDelayThread waits at least 200 us.
+- A thread's stack is filled with 0xFF unless PSP_THREAD_ATTR_NO_FILLSTACK; sp starts 64 bytes below
+  the top (or below its copied arguments).
+- Type B PRX relocations (PT 0x700000A1) are not implemented yet: such a module fails to load with
+  a named error.
+- sceIoDevctl / sceIoIoctl return 0 for every command until a title needs one.
