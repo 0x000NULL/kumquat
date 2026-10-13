@@ -41,6 +41,12 @@ struct Args {
     /// Print speed: instructions retired, host time, emulated MIPS, frames per host second.
     #[arg(long)]
     stats: bool,
+    /// Back ms0: with this host directory (a scratch copy: games write saves into it).
+    #[arg(long)]
+    ms: Option<PathBuf>,
+    /// Print every GE command run during this frame (1-based).
+    #[arg(long)]
+    ge_trace: Option<u32>,
     /// After the run, print memory as words: --peek 09eb2340:64 (hex address, byte count).
     #[arg(long)]
     peek: Vec<String>,
@@ -72,6 +78,21 @@ fn boot_info(path: &std::path::Path) -> anyhow::Result<bool> {
     let eboot = describe(iso.read_file("/PSP_GAME/SYSDIR/EBOOT.BIN"));
     let bootable = kumquat_core::umd_executable(&mut iso).is_ok();
     println!("{id}	{title}	BOOT.BIN: {boot}	EBOOT.BIN: {eboot}	{}", if bootable { "bootable" } else { "ENCRYPTED-ONLY" });
+    // Every module on the disc, so encrypted ones show up before a title trips on them.
+    let mut stack = vec![("/PSP_GAME".to_string(), iso.root.clone())];
+    if let Some(e) = iso.find("/PSP_GAME") {
+        stack[0].1 = e;
+    }
+    while let Some((dir, e)) = stack.pop() {
+        for c in iso.list(&e) {
+            let path = format!("{dir}/{}", c.name);
+            if c.dir {
+                stack.push((path, c));
+            } else if c.name.to_ascii_lowercase().ends_with(".prx") {
+                println!("  {path}: {}", describe(iso.read_file(&path)));
+            }
+        }
+    }
     Ok(bootable)
 }
 
@@ -81,6 +102,10 @@ fn run(a: &Args) -> anyhow::Result<bool> {
     }
     let mut psp = kumquat_test::open(&a.image)?;
     psp.kernel.echo_tty = a.tty;
+    if let Some(ms) = &a.ms {
+        std::fs::create_dir_all(ms)?;
+        psp.kernel.io.ms_root = Some(ms.clone());
+    }
     if a.trace_hle {
         psp.kernel.trace = Some(Vec::new());
     }
@@ -97,7 +122,15 @@ fn run(a: &Args) -> anyhow::Result<bool> {
     let t0 = std::time::Instant::now();
     for f in 0..a.frames {
         psp.kernel.buttons = script.buttons(f)?;
+        if a.ge_trace == Some(f + 1) {
+            psp.kernel.ge.trace = Some(Vec::new());
+        }
         psp.run_frame();
+        if let Some(t) = psp.kernel.ge.trace.take() {
+            for l in t {
+                println!("ge {l}");
+            }
+        }
         if let Some(t) = &psp.kernel.trace {
             for l in &t[trace_printed..] {
                 eprintln!("{l}");
@@ -122,6 +155,11 @@ fn run(a: &Args) -> anyhow::Result<bool> {
             psp.kernel.now as f64 / 1e12,
             psp.kernel.vblanks as f64 / secs
         );
+        let ge = &psp.kernel.ge;
+        println!("ge: commands={} prims={} pixels={} fb={:08x?}", ge.commands, ge.prims, ge.pixels, psp.kernel.display.fb);
+        for t in &psp.kernel.threads.list {
+            println!("thread {:#x} {:?} prio={:#x} {:?} {:?} pc={:08x}", t.uid, t.name, t.priority, t.status, t.wait, t.ctx.pc);
+        }
     }
     if let Some(p) = &a.png {
         kumquat_test::write_png(&psp, p)?;

@@ -25,6 +25,7 @@ name, so a test can poke a module in isolation.
 | sceKernelCreateSema, DeleteSema, SignalSema, WaitSema(CB), PollSema, ReferSemaStatus | basic |
 | sceKernelCreateLwMutex, DeleteLwMutex, LockLwMutex(CB), TryLockLwMutex, UnlockLwMutex | basic (hello) |
 | sceKernelGetSystemTimeLow, GetSystemTimeWide, GetSystemTime | done |
+| sceKernelChangeCurrentThreadAttr | basic |
 | sceKernelCreateCallback, DeleteCallback, NotifyCallback, CancelCallback, GetCallbackCount, CheckCallback, ReferCallbackStatus | basic (Lumines' UMD callback) |
 
 ## ThreadManForUser, second table (`kernel/sync.rs`)
@@ -51,7 +52,10 @@ name, so a test can poke a module in isolation.
 | sceIoOpen, sceIoClose, sceIoRead, sceIoWrite, sceIoLseek, sceIoLseek32 | basic (stdout/stderr to the TTY: hello) |
 | sceIoDopen, sceIoDread, sceIoDclose, sceIoGetstat, sceIoChdir | basic |
 | sceIoMkdir, sceIoRmdir, sceIoRemove, sceIoRename | basic (memory stick only) |
-| sceIoDevctl, sceIoIoctl | stub |
+| sceIoDevctl | basic: memory stick inserted, free space (1 GB, half free), the insert callback; others return 0 |
+| sceIoIoctl | basic: UMD files' first sector, position, sector size, volume descriptor, seek (behaviour per uofw isofs) |
+| sceIoOpenAsync, CloseAsync, ReadAsync, WriteAsync, LseekAsync, Lseek32Async, IoctlAsync | basic: run at once; the result waits for Wait/Poll, the fd's callback is notified (Patapon) |
+| sceIoWaitAsync(CB), PollAsync, GetAsyncStat, SetAsyncCallback, ChangeAsyncPriority | basic |
 
 ## StdioForUser (`kernel/io.rs`)
 
@@ -71,7 +75,7 @@ sceKernelStdin, sceKernelStdout, sceKernelStderr: done.
 | sceGeEdramGetAddr, sceGeEdramGetSize | done |
 | sceGeListEnQueue, ListEnQueueHead, ListDeQueue, ListUpdateStallAddr | basic (Lumines): lists run at once, up to their stall |
 | sceGeListSync, DrawSync | basic (never wait: lists are done when queued) |
-| sceGeSetCallback, UnsetCallback | basic: finish and signal callbacks run as interrupts |
+| sceGeSetCallback, UnsetCallback | basic: finish and signal callbacks run as interrupts; SIGNAL's jump, call, return and relative texture/CLUT behaviours run in the list (Patapon) |
 | sceGeGetCmd, GetMtx, SaveContext, RestoreContext | basic |
 | sceGeBreak, Continue, EdramSetAddrTranslation | stub |
 
@@ -121,6 +125,32 @@ The samples are kept on the timeline but not played yet: sound output comes with
 | __sceSasGetPauseFlag, GetEnvelopeHeight, GetGrain, GetOutputmode | stub |
 | __sceSasSetVoice, SetVoicePCM, SetPitch, SetVolume, SetADSR, SetADSRmode, SetSL, SetSimpleADSR, SetNoise, SetKeyOn, SetKeyOff, SetPause, SetGrain, SetOutputmode, SetTrianglarWave, SetSteepWave, RevType, RevParam, RevEVOL, RevVON | stub |
 
+## sceRtc (`kernel/rtc.rs`)
+
+| Function | Status |
+|---|---|
+| sceRtcGetTickResolution, GetCurrentTick, GetAccumulativeTime (and the misspelt GetAccumlativeTime), GetCurrentClock, GetCurrentClockLocalTime | basic: ticks are microseconds since 0001-01-01; the clock starts at 2008-01-01 UTC |
+| sceRtcGetTick, SetTick, ConvertUtcToLocalTime, ConvertLocalTimeToUTC, IsLeapYear, GetDaysInMonth, GetDayOfWeek, CheckValid, TickAddMicroseconds, TickAddSeconds, TickAddDays, CompareTick | basic |
+
+## sceAtrac3plus (`kernel/atrac.rs`)
+
+Silent until M5 (the codec decision comes first): each context reads the RIFF
+header (channels, frame size, sample count, loop points), streams and consumes data at the
+encoded rate, loops, and decodes to silence.
+
+| Function | Status |
+|---|---|
+| sceAtracGetAtracID, ReleaseAtracID, SetData, SetDataAndGetID, SetHalfwayBuffer, SetHalfwayBufferAndGetID | basic (Patapon) |
+| sceAtracDecodeData, GetRemainFrame, GetStreamDataInfo, AddStreamData, GetNextSample, GetMaxSample, GetNextDecodePosition, GetSoundSample | basic (silence) |
+| sceAtracGetBitrate, GetChannel, SetLoopNum, GetLoopStatus, GetBufferInfoForReseting, ResetPlayPosition, GetSecondBufferInfo, SetSecondBuffer, GetInternalErrorInfo | basic |
+
+## sceImpose (`kernel/misc.rs`)
+
+| Function | Status |
+|---|---|
+| sceImposeSetUMDPopup, GetUMDPopup, SetHomePopup, GetHomePopup, SetLanguageMode | stub |
+| sceImposeGetLanguageMode, GetBatteryIconStatus | basic (English, cross confirms; a full battery) |
+
 ## InterruptManager (`kernel/intr.rs`)
 
 | Function | Status |
@@ -149,6 +179,7 @@ The samples are kept on the timeline but not played yet: sound output comes with
 | sceKernelDcache* / Icache* | stub (caches not emulated) |
 | sceKernelLibcTime, LibcClock, LibcGettimeofday | done (fixed epoch) |
 | sceUtilityGetSystemParamInt, GetSystemParamString | done |
+| sceUtilityLoadModule, UnloadModule, LoadNetModule, UnloadNetModule, LoadAvModule, UnloadAvModule | stub (the modules are HLE'd) |
 | scePowerSet/GetClockFrequency family | done (the CPU clock sets emulated speed) |
 | scePower battery, lock, tick, callbacks | stub |
 

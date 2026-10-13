@@ -44,6 +44,10 @@ pub struct Io {
     pub ms_root: Option<PathBuf>,
     pub cwd: String,
     pub fds: BTreeMap<u32, Open>,
+    /// Finished asynchronous operations' results, by fd, until WaitAsync/PollAsync takes them.
+    pub async_results: BTreeMap<u32, u64>,
+    /// sceIoSetAsyncCallback: (callback uid, argument) by fd.
+    pub async_callbacks: BTreeMap<u32, (u32, u32)>,
 }
 
 /// A path split into its device and the path on it ("/PSP_GAME/SYSDIR").
@@ -120,6 +124,19 @@ pub static IOFILEMGR: Library = Library {
         func!(sceIoRemove, 1),
         func!(sceIoRename, 2),
         func!(sceIoDevctl, 6),
+        func!(sceIoOpenAsync, 3),
+        func!(sceIoCloseAsync, 1),
+        func!(sceIoReadAsync, 3),
+        func!(sceIoWriteAsync, 3),
+        func!(sceIoLseekAsync, 6),
+        func!(sceIoLseek32Async, 3),
+        func!(sceIoWaitAsync, 2),
+        func!(sceIoWaitAsyncCB, 2),
+        func!(sceIoPollAsync, 2),
+        func!(sceIoGetAsyncStat, 3),
+        func!(sceIoChangeAsyncPriority, 2),
+        func!(sceIoSetAsyncCallback, 3),
+        func!(sceIoIoctlAsync, 6),
         func!(sceIoIoctl, 6),
     ],
 };
@@ -476,11 +493,93 @@ fn sceIoRename(c: &mut Ctx) {
 }
 
 /// Device controls: none are implemented yet (each title's needs are logged by --trace-hle).
+/// Device controls. The memory-stick ones report the stick as present exactly when a host
+/// directory backs ms0: (and 1 GB with half free); the rest return 0 until a title needs them.
+/// Command numbers as homebrew documents them for the pspsdk's sceIoDevctl.
 fn sceIoDevctl(c: &mut Ctx) {
+    let dev = c.str_arg(0).to_ascii_lowercase();
+    let (cmd, indata, outdata) = (c.arg(1), c.arg(2), c.arg(4));
+    let inserted = c.k.io.ms_root.is_some();
+    let ms = dev.starts_with("mscmhc0") || dev.starts_with("ms0") || dev.starts_with("fatms0");
+    if !ms {
+        return c.ret(0);
+    }
+    match cmd {
+        // Is a stick inserted (mscmhc0: / fatms0:)?
+        0x0202_5806 | 0x0242_5823 => {
+            if outdata != 0 {
+                c.mem.write32(outdata, inserted as u32);
+            }
+        }
+        // Register an insert/eject callback: told at once that a stick is in (arg 1).
+        0x0241_5821 | 0x0241_5823 => {
+            let cb = if indata != 0 { c.mem.read32(indata) } else { 0 };
+            c.ret(0);
+            if inserted {
+                super::thread::notify(c, cb, 1);
+            }
+            return;
+        }
+        // Free space: *indata points at {max clusters, free clusters, max sectors, sector size,
+        // sectors per cluster}.
+        0x0242_5818 => {
+            if !inserted {
+                return c.ret(ERRNO_DEVICE_NOT_FOUND);
+            }
+            let p = if indata != 0 { c.mem.read32(indata) } else { 0 };
+            if p != 0 {
+                for (i, v) in [32_768u32, 16_384, 16_384, 512, 64].iter().enumerate() {
+                    c.mem.write32(p + 4 * i as u32, *v);
+                }
+            }
+        }
+        _ => {}
+    }
     c.ret(0);
 }
 
+/// File controls. For UMD files (behaviour per uofw's isofs, documentation only): 0x01020006
+/// gives the file's first sector, 0x01020004 the position, 0x01020003 the sector size, 0x01020001
+/// the primary volume descriptor, and 0x01010005 seeks ({s64 offset, ..., s32 whence at +12}).
+/// Everything else returns 0.
 fn sceIoIoctl(c: &mut Ctx) {
+    let (fd, cmd, indata, inlen, outdata, outlen) = (c.arg(0), c.arg(1), c.arg(2), c.arg(3), c.arg(4), c.arg(5));
+    let Some(Open::Umd { entry, pos, .. }) = c.k.io.fds.get(&fd) else { return c.ret(0) };
+    let (lba, pos) = (entry.lba, *pos);
+    match cmd {
+        0x0102_0006 | 0x0102_0004 | 0x0102_0003 => {
+            if outdata == 0 || outlen < 4 {
+                return c.ret(ERRNO_INVALID_ARGUMENT);
+            }
+            let v = match cmd {
+                0x0102_0006 => lba,
+                0x0102_0004 => pos as u32,
+                _ => 0x800,
+            };
+            c.mem.write32(outdata, v);
+        }
+        0x0102_0001 => {
+            if outdata == 0 || outlen < 0x800 {
+                return c.ret(ERRNO_INVALID_ARGUMENT);
+            }
+            let mut pvd = [0u8; 0x800];
+            if let Some(u) = c.k.io.umd.as_mut() {
+                u.read_sector(16, &mut pvd);
+            }
+            c.mem.write_bytes(outdata, &pvd);
+        }
+        0x0101_0005 => {
+            if indata == 0 || inlen < 4 {
+                return c.ret(ERRNO_INVALID_ARGUMENT);
+            }
+            let off = (c.mem.read32(indata) as u64 | ((c.mem.read32(indata + 4) as u64) << 32)) as i64;
+            let whence = c.mem.read32(indata + 12);
+            if let Err(e) = seek(c, fd, off, whence) {
+                return c.ret(e);
+            }
+        }
+        _ => {}
+    }
     c.ret(0);
 }
 
@@ -587,6 +686,117 @@ pub fn read_fd_rest(c: &mut Ctx, fd: u32) -> Option<(String, Vec<u8>)> {
             Some((path.to_string_lossy().into_owned(), v))
         }
         _ => None,
+    }
+}
+
+// Asynchronous IO. Each operation runs at once (reads take no emulated time, as the synchronous
+// ones); its result waits for sceIoWaitAsync or sceIoPollAsync, and the fd's callback, if set,
+// is notified when it finishes.
+
+/// Runs the synchronous call `f` for `fd`, keeps its result (v0, or v1:v0 when `wide`), and
+/// returns `ret` (0, or the fd for OpenAsync).
+fn async_op(c: &mut Ctx, fd: u32, wide: bool, f: fn(&mut Ctx)) {
+    f(c);
+    let (v0, v1) = (c.cpu.r[crate::cpu::reg::V0], c.cpu.r[crate::cpu::reg::V1]);
+    let result = if wide { ((v1 as u64) << 32) | v0 as u64 } else { v0 as i32 as i64 as u64 };
+    c.k.io.async_results.insert(fd, result);
+    if let Some(&(cb, arg)) = c.k.io.async_callbacks.get(&fd) {
+        super::thread::notify(c, cb, arg);
+    }
+    c.ret(0);
+}
+
+fn sceIoOpenAsync(c: &mut Ctx) {
+    sceIoOpen(c);
+    let fd = c.cpu.r[crate::cpu::reg::V0];
+    if (fd as i32) < 0 {
+        return;
+    }
+    c.k.io.async_results.insert(fd, fd as u64);
+    c.ret(fd);
+}
+
+fn sceIoCloseAsync(c: &mut Ctx) {
+    let fd = c.arg(0);
+    async_op(c, fd, false, sceIoClose);
+}
+
+fn sceIoReadAsync(c: &mut Ctx) {
+    let fd = c.arg(0);
+    async_op(c, fd, false, sceIoRead);
+}
+
+fn sceIoWriteAsync(c: &mut Ctx) {
+    let fd = c.arg(0);
+    async_op(c, fd, false, sceIoWrite);
+}
+
+fn sceIoLseekAsync(c: &mut Ctx) {
+    let fd = c.arg(0);
+    async_op(c, fd, true, sceIoLseek);
+}
+
+fn sceIoLseek32Async(c: &mut Ctx) {
+    let fd = c.arg(0);
+    async_op(c, fd, false, sceIoLseek32);
+}
+
+/// Takes a finished operation's result into `*res` (64-bit): 0, or 1 from poll while busy, or
+/// NOASYNC when nothing was started.
+fn take_async(c: &mut Ctx, fd: u32, res: u32) {
+    match c.k.io.async_results.remove(&fd) {
+        Some(v) => {
+            if res != 0 {
+                c.mem.write32(res, v as u32);
+                c.mem.write32(res + 4, (v >> 32) as u32);
+            }
+            c.ret(0);
+        }
+        None if c.k.io.fds.contains_key(&fd) => c.ret(NOASYNC),
+        None => c.ret(ERRNO_INVALID_FILE_DESCRIPTOR),
+    }
+}
+
+fn sceIoWaitAsync(c: &mut Ctx) {
+    let (fd, res) = (c.arg(0), c.arg(1));
+    take_async(c, fd, res);
+}
+
+fn sceIoWaitAsyncCB(c: &mut Ctx) {
+    let (fd, res) = (c.arg(0), c.arg(1));
+    take_async(c, fd, res);
+}
+
+fn sceIoPollAsync(c: &mut Ctx) {
+    let (fd, res) = (c.arg(0), c.arg(1));
+    take_async(c, fd, res);
+}
+
+fn sceIoGetAsyncStat(c: &mut Ctx) {
+    let (fd, res) = (c.arg(0), c.arg(2));
+    take_async(c, fd, res);
+}
+
+fn sceIoIoctlAsync(c: &mut Ctx) {
+    let fd = c.arg(0);
+    async_op(c, fd, false, sceIoIoctl);
+}
+
+fn sceIoChangeAsyncPriority(c: &mut Ctx) {
+    c.ret(0);
+}
+
+fn sceIoSetAsyncCallback(c: &mut Ctx) {
+    let (fd, cb, arg) = (c.arg(0), c.arg(1), c.arg(2));
+    if !c.k.io.fds.contains_key(&fd) {
+        return c.ret(ERRNO_INVALID_FILE_DESCRIPTOR);
+    }
+    c.k.io.async_callbacks.insert(fd, (cb, arg));
+    c.ret(0);
+    // Operations finish at once here, so one may already be done (games commonly open, then set
+    // the callback): on hardware it would finish later and notify, so notify now.
+    if c.k.io.async_results.contains_key(&fd) {
+        super::thread::notify(c, cb, arg);
     }
 }
 

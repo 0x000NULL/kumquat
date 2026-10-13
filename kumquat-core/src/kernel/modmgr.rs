@@ -26,6 +26,8 @@ const SYSTEM_MODULES: &[&str] = &[
     "libpsmfplayer.prx",
     "psmf.prx",
     "libfont.prx",
+    "libccc.prx",
+    "usbpspcm.prx",
     "libfont_hv.prx",
     "pspnet.prx",
     "pspnet_inet.prx",

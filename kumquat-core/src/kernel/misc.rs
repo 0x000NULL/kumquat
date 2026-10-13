@@ -91,8 +91,92 @@ fn sceKernelLibcGettimeofday(c: &mut Ctx) {
     c.ret(0);
 }
 
-pub static UTILITY: Library =
-    Library { name: "sceUtility", funcs: &[func!(sceUtilityGetSystemParamInt, 2), func!(sceUtilityGetSystemParamString, 3)] };
+pub static UTILITY: Library = Library {
+    name: "sceUtility",
+    funcs: &[
+        func!(sceUtilityGetSystemParamInt, 2),
+        func!(sceUtilityGetSystemParamString, 3),
+        func!(sceUtilityLoadModule, 1),
+        func!(sceUtilityUnloadModule, 1),
+        func!(sceUtilityLoadNetModule, 1),
+        func!(sceUtilityUnloadNetModule, 1),
+        func!(sceUtilityLoadAvModule, 1),
+        func!(sceUtilityUnloadAvModule, 1),
+    ],
+};
+
+// The utility modules (network, AV codecs, fonts, ...) are firmware: their libraries are HLE'd,
+// so loading one only succeeds.
+fn sceUtilityLoadModule(c: &mut Ctx) {
+    c.ret(0);
+}
+fn sceUtilityUnloadModule(c: &mut Ctx) {
+    c.ret(0);
+}
+fn sceUtilityLoadNetModule(c: &mut Ctx) {
+    c.ret(0);
+}
+fn sceUtilityUnloadNetModule(c: &mut Ctx) {
+    c.ret(0);
+}
+fn sceUtilityLoadAvModule(c: &mut Ctx) {
+    c.ret(0);
+}
+fn sceUtilityUnloadAvModule(c: &mut Ctx) {
+    c.ret(0);
+}
+
+/// sceImpose: the system overlays (volume, UMD pop-up, battery icon). Nothing is drawn.
+pub static IMPOSE: Library = Library {
+    name: "sceImpose",
+    funcs: &[
+        func!(sceImposeSetUMDPopup, 1),
+        func!(sceImposeGetUMDPopup, 0),
+        func!(sceImposeSetHomePopup, 1),
+        func!(sceImposeGetHomePopup, 0),
+        func!(sceImposeSetLanguageMode, 2),
+        func!(sceImposeGetLanguageMode, 2),
+        func!(sceImposeGetBatteryIconStatus, 2),
+    ],
+};
+
+fn sceImposeSetUMDPopup(c: &mut Ctx) {
+    c.ret(0);
+}
+fn sceImposeGetUMDPopup(c: &mut Ctx) {
+    c.ret(0);
+}
+fn sceImposeSetHomePopup(c: &mut Ctx) {
+    c.ret(0);
+}
+fn sceImposeGetHomePopup(c: &mut Ctx) {
+    c.ret(0);
+}
+fn sceImposeSetLanguageMode(c: &mut Ctx) {
+    c.ret(0);
+}
+/// English, cross confirms (as sceUtilityGetSystemParamInt).
+fn sceImposeGetLanguageMode(c: &mut Ctx) {
+    let (lang, button) = (c.arg(0), c.arg(1));
+    if lang != 0 {
+        c.mem.write32(lang, 1);
+    }
+    if button != 0 {
+        c.mem.write32(button, 1);
+    }
+    c.ret(0);
+}
+/// A full battery, not charging.
+fn sceImposeGetBatteryIconStatus(c: &mut Ctx) {
+    let (charging, icon) = (c.arg(0), c.arg(1));
+    if charging != 0 {
+        c.mem.write32(charging, 0);
+    }
+    if icon != 0 {
+        c.mem.write32(icon, 3);
+    }
+    c.ret(0);
+}
 
 /// PSP_SYSTEMPARAM_RETVAL_FAIL (psputility_sysparam.h).
 const SYSPARAM_FAIL: u32 = 0x8011_0103;

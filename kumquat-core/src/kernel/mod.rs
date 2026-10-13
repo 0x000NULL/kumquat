@@ -14,6 +14,7 @@
 //! the run loop jumps straight to the next event, so a thread waiting on vblank or a semaphore
 //! costs no emulated instructions.
 
+pub mod atrac;
 pub mod audio;
 pub mod ctrl;
 pub mod display;
@@ -25,6 +26,7 @@ pub mod loader;
 pub mod misc;
 pub mod modmgr;
 pub mod nid;
+pub mod rtc;
 pub mod sync;
 pub mod sysmem;
 pub mod thread;
@@ -80,6 +82,9 @@ static LIBRARIES: &[&Library] = &[
     &sync::THREADMAN_SYNC,
     &intr::INTR,
     &misc::SUSPEND,
+    &misc::IMPOSE,
+    &rtc::RTC,
+    &atrac::ATRAC,
     &sysmem::SYSMEM,
     &io::IOFILEMGR,
     &io::STDIO,
@@ -205,6 +210,8 @@ pub struct Kernel {
     /// The graphics engine and its display-list queue.
     pub ge: crate::ge::Ge,
     pub gq: ge::GeQueue,
+    /// sceAtrac contexts by id (silent until M5).
+    pub atrac: Vec<Option<atrac::Atrac>>,
 }
 
 /// A vblank every 1/59.94 s.
@@ -257,6 +264,7 @@ impl Kernel {
             intr: Default::default(),
             ge: Default::default(),
             gq: Default::default(),
+            atrac: Vec::new(),
             audio: audio::Audio::default(),
         };
         k.set_cpu_clock(222);

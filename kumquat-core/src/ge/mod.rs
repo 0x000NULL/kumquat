@@ -161,6 +161,8 @@ pub struct Ge {
     pub commands: u64,
     pub prims: u64,
     pub pixels: u64,
+    /// When set, every command run is logged here (`pc: cmd arg`), for --ge-trace.
+    pub trace: Option<Vec<String>>,
 }
 
 impl Default for Ge {
@@ -186,6 +188,7 @@ impl Default for Ge {
             commands: 0,
             prims: 0,
             pixels: 0,
+            trace: None,
         };
         ge.regs[cmd::TEX_SCALE_U as usize] = f24(1.0);
         ge.regs[cmd::TEX_SCALE_V as usize] = f24(1.0);
@@ -240,18 +243,26 @@ impl Ge {
     pub fn run(&mut self, mem: &mut Memory, mut pc: u32, stall: u32) -> (u32, Stop) {
         let mut prev = cmd::NOP;
         let mut prev_arg = 0;
+        let mut prev_pc = pc;
         for _ in 0..MAX_STEPS {
             if stall != 0 && (pc & 0x0FFF_FFFF) == (stall & 0x0FFF_FFFF) {
                 return (pc, Stop::Stall);
             }
             let word = mem.peek32(pc);
             let (c, arg) = (word >> 24, word & 0x00FF_FFFF);
+            if let Some(t) = self.trace.as_mut() {
+                t.push(format!("{pc:08x}: {c:02x} {arg:06x}"));
+            }
+            let this_pc = pc;
             pc = pc.wrapping_add(4);
             self.commands += 1;
             match c {
                 cmd::END => match prev {
                     cmd::FINISH => return (pc, Stop::Finish(prev_arg & 0xFFFF)),
-                    cmd::SIGNAL => return (pc, Stop::Signal(prev_arg & 0xFFFF)),
+                    cmd::SIGNAL => match self.signal(prev_arg, arg, prev_pc, pc) {
+                        Some(next) => pc = next,
+                        None => return (pc, Stop::Signal(prev_arg & 0xFFFF)),
+                    },
                     _ => return (pc, Stop::End),
                 },
                 cmd::JUMP => pc = addr(self.reg(cmd::BASE), arg).wrapping_add(self.offset) & !3,
@@ -276,8 +287,72 @@ impl Ge {
             }
             prev = c;
             prev_arg = arg;
+            prev_pc = this_pc;
         }
         (pc, Stop::End)
+    }
+
+    /// A SIGNAL/END pair: the behaviour is SIGNAL's bits 23:16 (behaviours as uofw's GE driver
+    /// documents them). Returns where the list goes on, or None when the signal callback should
+    /// run (handler suspend or continue): the caller raises it and resumes at the next command.
+    /// The 32-bit operand is SIGNAL's low 16 bits over END's low 16 bits.
+    fn signal(&mut self, sig: u32, end: u32, sig_pc: u32, next: u32) -> Option<u32> {
+        let off = (sig << 16) | (end & 0xFFFF);
+        let target = |kind: u32, ge: &Ge| match kind {
+            0 => off,
+            1 => sig_pc.wrapping_add(off),
+            _ => ge.offset.wrapping_add(off),
+        };
+        match (sig >> 16) & 0xFF {
+            0x01 | 0x02 => None,
+            b @ (0x10 | 0x13 | 0x15) => Some(
+                target(
+                    match b {
+                        0x10 => 0,
+                        0x13 => 1,
+                        _ => 2,
+                    },
+                    self,
+                ) & !3,
+            ),
+            b @ (0x11 | 0x14 | 0x16) => {
+                self.stack.push((next, self.offset));
+                Some(
+                    target(
+                        match b {
+                            0x11 => 0,
+                            0x14 => 1,
+                            _ => 2,
+                        },
+                        self,
+                    ) & !3,
+                )
+            }
+            0x12 => match self.stack.pop() {
+                Some((ret, o)) => {
+                    self.offset = o;
+                    Some(ret)
+                }
+                None => Some(next),
+            },
+            b @ 0x20..=0x2F => {
+                // RTBPn (bit 3 clear: relative to the SIGNAL) or OTBPn (to the origin): sets
+                // texture level n's address, and its buffer width from END's bits 23:16.
+                let loc = if b & 8 == 0 { sig_pc.wrapping_add(off) } else { self.offset.wrapping_add(off) };
+                let n = (b & 7) as usize;
+                self.regs[cmd::TEX_ADDR0 as usize + n] = loc & 0xFF_FFFF;
+                self.regs[cmd::TEX_BUFW0 as usize + n] = (((loc >> 24) & 0xF) << 16) | ((end >> 16) & 0xFF);
+                Some(next)
+            }
+            b @ 0x30..=0x3F => {
+                let loc = if b & 8 == 0 { sig_pc.wrapping_add(off) } else { self.offset.wrapping_add(off) };
+                self.regs[cmd::CLUT_ADDR as usize] = loc & 0xFF_FFFF;
+                self.regs[cmd::CLUT_ADDR_HI as usize] = ((loc >> 24) & 0xF) << 16;
+                Some(next)
+            }
+            // Pause, sync, break: nothing to do in a synchronous GE.
+            _ => Some(next),
+        }
     }
 
     /// Executes one state or drawing command.

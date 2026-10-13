@@ -21,7 +21,7 @@ None used yet (docs/CLEAN-ROOM.md "Test suites").
 | Title | Boot executable | Result |
 |---|---|---|
 | Lumines (ULUS10002) | plain BOOT.BIN (PRX, 796208 bytes) | **M2 gate** (titles.rs, behaviour only, no hash pinned): boots: the Ubisoft logo by frame 300, the log-in (name entry) screen by frame 900; no missing NIDs, no faults; silent (SAS is M5) |
-| Patapon (UCUS98711) | plain BOOT.BIN (static ELF, 2380452 bytes) | not booted yet |
+| Patapon (UCUS98711) | plain BOOT.BIN (static ELF, 2380452 bytes) | boots: without a memory stick it asks "No Memory Stick Duo... Play game anyway?"; answered Yes (input script) it reaches the title screen (logo, NEW GAME / CONTINUE) by frame 2400. Its disc modules (libccc, libfont, psmf, wrapped in `~SCE`) are Sony's and HLE'd. With a memory stick (`--ms`) the screen stays black: open, see PROGRESS |
 | Daxter (UCUS98618) | **encrypted only**: BOOT.BIN is 4949041 zero bytes, EBOOT.BIN `~PSP` | found 2026-10-13; cannot boot |
 | Tekken: Dark Resurrection (ULUS10139) | **encrypted only**: BOOT.BIN is 4835824 zero bytes, EBOOT.BIN `~PSP` | found 2026-10-13; cannot boot |
 | Crisis Core: Final Fantasy VII (ULUS10336) | plain BOOT.BIN (PRX, 2162537 bytes) | not booted yet |
@@ -91,3 +91,8 @@ VFPU (cpu/vfpu.rs), not confirmed on hardware:
   with the interrupted code's gp; GE finish and signal callbacks run the same way. No thread
   switch happens until the last handler returns.
 - sceKernelVolatileMemLock always succeeds (0x08400000, 4 MB).
+- Asynchronous IO finishes at once; setting an fd's callback while a result is waiting notifies it
+  then (on hardware the operation would finish after the callback was set).
+- The memory stick is 1 GB with 512 MB free; its insert callback is told "inserted" when it is
+  registered.
+- sceAtrac decodes silence (M5).

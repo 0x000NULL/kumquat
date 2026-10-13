@@ -189,6 +189,10 @@ impl Threads {
         self.current.and_then(|u| self.get(u))
     }
 
+    pub fn current_mut(&mut self) -> Option<&mut Thread> {
+        self.current.and_then(|u| self.get_mut(u))
+    }
+
     fn next_seq(&mut self) -> u64 {
         self.seq += 1;
         self.seq
@@ -601,6 +605,7 @@ pub static THREADMAN: Library = Library {
         func!(sceKernelGetThreadId, 0),
         func!(sceKernelGetThreadCurrentPriority, 0),
         func!(sceKernelChangeThreadPriority, 2),
+        func!(sceKernelChangeCurrentThreadAttr, 2),
         func!(sceKernelRotateThreadReadyQueue, 1),
         func!(sceKernelReferThreadStatus, 2),
         func!(sceKernelGetThreadExitStatus, 1),
@@ -704,6 +709,16 @@ fn sceKernelGetThreadId(c: &mut Ctx) {
 fn sceKernelGetThreadCurrentPriority(c: &mut Ctx) {
     let v = c.k.threads.current().map_or(0, |t| t.priority);
     c.ret(v);
+}
+
+/// Clears then sets attribute bits of the current thread (pspthreadman.h: only the VFPU and
+/// user-mode bits may change).
+fn sceKernelChangeCurrentThreadAttr(c: &mut Ctx) {
+    let (clear, set) = (c.arg(0), c.arg(1));
+    if let Some(t) = c.k.threads.current_mut() {
+        t.attr = (t.attr & !clear) | set;
+    }
+    c.ret(0);
 }
 
 fn sceKernelChangeThreadPriority(c: &mut Ctx) {
