@@ -1,0 +1,28 @@
+# Lumines from its title screen to the main menu, with no save on the memory stick: START at the
+# title, X on "Create log-in character", X to enter "A", START to jump to END, X to accept the
+# name, X on the first character design. The presses are spaced out because each screen fades in
+# before it takes input.
+[[step]]
+at = 1150
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 1300
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 1400
+buttons = ["START"]
+frames = 4
+
+[[step]]
+at = 1500
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 1700
+buttons = ["CROSS"]
+frames = 4

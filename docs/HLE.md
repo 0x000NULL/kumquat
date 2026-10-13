@@ -2,8 +2,12 @@
 
 Every library Kumquat implements, by the name games import it under, with each function's status.
 NIDs are computed from the names (`kernel/nid.rs`: the first four bytes of SHA-1, little-endian);
-none is copied. A call to a function not listed lands in `Kernel::missing` (and `--trace-hle`) and
-returns 0.
+none is copied. A call to a function not listed lands in `Kernel::missing` (and `--trace-hle`,
+with a0-a3) and returns 0.
+
+A function whose name is not public is named `<library>_<NID>` (`scePower_EBD177D6`), and that
+NID is used as it stands (`nid()` recognises the form). Each one's behaviour is inferred from
+how titles call it, and the inference is written next to it below.
 
 Status: **done** (behaves as documented, covered by a test program), **basic** (works for the
 calls seen so far; edge cases open), **stub** (returns success, does nothing).
@@ -43,6 +47,7 @@ name, so a test can poke a module in isolation.
 | sceKernelAllocPartitionMemory (Low, High, Addr, Low/HighAligned), FreePartitionMemory, GetBlockHeadAddr | basic (hello) |
 | sceKernelDevkitVersion | done (6.60) |
 | sceKernelSetCompiledSdkVersion (all variants), GetCompiledSdkVersion, SetCompilerVersion | done |
+| SysMemUserForUser_342061E5 | done, as SetCompiledSdkVersion: Patapon calls it first with its SDK version (0x03070010), just before SetCompilerVersion |
 | sceKernelPrintf | basic (%d %i %u %x %X %p %c %s) |
 
 ## IoFileMgrForUser (`kernel/io.rs`)
@@ -84,7 +89,7 @@ sceKernelStdin, sceKernelStdout, sceKernelStderr: done.
 | Function | Status |
 |---|---|
 | sceCtrlSetSamplingCycle, GetSamplingCycle, SetSamplingMode, GetSamplingMode | done |
-| sceCtrlPeekBufferPositive/Negative, ReadBufferPositive/Negative | basic: a 64-sample ring filled at vblank; Read waits for the next sample |
+| sceCtrlPeekBufferPositive/Negative, ReadBufferPositive/Negative | basic: a 64-sample ring filled at vblank; Read waits for the next sample (Lumines) |
 | sceCtrlPeekLatch, ReadLatch | basic |
 | sceCtrlSetIdleCancelThreshold, GetIdleCancelThreshold | stub |
 
@@ -181,6 +186,7 @@ encoded rate, loops, and decodes to silence.
 | sceUtilityGetSystemParamInt, GetSystemParamString | done |
 | sceUtilityLoadModule, UnloadModule, LoadNetModule, UnloadNetModule, LoadAvModule, UnloadAvModule | stub (the modules are HLE'd) |
 | scePowerSet/GetClockFrequency family | done (the CPU clock sets emulated speed) |
+| scePower_EBD177D6 | done, as SetClockFrequency: Patapon calls it with (333, 333, 166) and (222, 222, 111), that call's (pll, cpu, bus) |
 | scePower battery, lock, tick, callbacks | stub |
 
 ## Kernel internals

@@ -154,6 +154,7 @@ pub static SYSMEM: Library = Library {
         func!(sceKernelSetCompiledSdkVersion600_602, 1),
         func!(sceKernelSetCompiledSdkVersion603_605, 1),
         func!(sceKernelSetCompiledSdkVersion606, 1),
+        func!(SysMemUserForUser_342061E5, 1),
         func!(sceKernelGetCompiledSdkVersion, 0),
         func!(sceKernelSetCompilerVersion, 1),
         func!(sceKernelPrintf, 4),
@@ -214,6 +215,12 @@ fn set_sdk(c: &mut Ctx) {
 }
 
 fn sceKernelSetCompiledSdkVersion(c: &mut Ctx) {
+    set_sdk(c)
+}
+/// Known only by its NID. Patapon calls it first thing with its SDK version (0x03070010),
+/// just before sceKernelSetCompilerVersion, where pspsdk programs call
+/// sceKernelSetCompiledSdkVersion: it is handled as that call.
+fn SysMemUserForUser_342061E5(c: &mut Ctx) {
     set_sdk(c)
 }
 fn sceKernelSetCompiledSdkVersion370(c: &mut Ctx) {

@@ -345,7 +345,9 @@ impl Kernel {
                     let im = &self.imports[idx];
                     let name = format!("{}::{:#010x}", im.lib, im.nid);
                     if let Some(t) = self.trace.as_mut() {
-                        t.push(format!("[{:08x}] {name}(missing) = 0", cpu.r[reg::RA]));
+                        // The arguments are unknown: show a0-a3.
+                        let (a0, a1, a2, a3) = (cpu.r[reg::A0], cpu.r[reg::A1], cpu.r[reg::A2], cpu.r[reg::A3]);
+                        t.push(format!("[{:08x}] {name}(missing; a0-a3 {a0:#x}, {a1:#x}, {a2:#x}, {a3:#x}) = 0", cpu.r[reg::RA]));
                     }
                     *self.missing.entry(name).or_default() += 1;
                     cpu.r[reg::V0] = 0;

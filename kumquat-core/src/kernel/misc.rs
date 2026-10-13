@@ -212,6 +212,7 @@ pub static POWER: Library = Library {
     name: "scePower",
     funcs: &[
         func!(scePowerSetClockFrequency, 3),
+        func!(scePower_EBD177D6, 3),
         func!(scePowerSetCpuClockFrequency, 1),
         func!(scePowerSetBusClockFrequency, 1),
         func!(scePowerGetCpuClockFrequency, 0),
@@ -240,6 +241,12 @@ fn scePowerSetClockFrequency(c: &mut Ctx) {
     c.k.set_cpu_clock(cpu);
     c.k.bus_mhz = bus;
     c.ret(0);
+}
+
+/// Known only by its NID. Patapon calls it with (333, 333, 166) and (222, 222, 111), the
+/// arguments of scePowerSetClockFrequency (pll, cpu, bus): it is handled as that call.
+fn scePower_EBD177D6(c: &mut Ctx) {
+    scePowerSetClockFrequency(c)
 }
 
 fn scePowerSetCpuClockFrequency(c: &mut Ctx) {

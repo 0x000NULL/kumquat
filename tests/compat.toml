@@ -1,0 +1,35 @@
+# Commercial-title checkpoints, run by kumquat-test/tests/compat.rs from KUMQUAT_ROMS (read only;
+# skipped when unset). Each image is sha1-checked against KUMQUAT_ROMS/MANIFEST first, and its
+# PARAM.SFO DISC_ID must match `id`. Shots are xxh3 frame hashes after `frame` frames of the
+# input script (tests/inputs/), pinned only after the PNGs have been reviewed; the
+# PNGs are never committed (game art). KUMQUAT_COMPAT_RECORD=1 writes them to target/compat/.
+# A shot with no `hash` is awaiting review: it is recorded and reported, not checked.
+
+[[title]]
+name = "lumines"
+image = "Lumines - Puzzle Fusion (USA) (En,Ja).chd"
+id = "ULUS10002"
+input = "lumines.toml"
+# M3: the publisher logos, the title screen with no input, then the log-in screens to the menu.
+shot = [
+    { frame = 300, name = "logo-ubisoft" },
+    { frame = 600, name = "logo-bandai" },
+    { frame = 800, name = "logo-q" },
+    { frame = 1100, name = "title" },
+    { frame = 1390, name = "login-name" },
+    { frame = 1690, name = "login-design" },
+    { frame = 1900, name = "menu" },
+]
+
+[[title]]
+name = "patapon"
+image = "Patapon (USA).chd"
+id = "UCUS98711"
+input = "patapon.toml"
+# M3: the no-memory-stick question, the Japan Studio logo, loading, the title screen.
+shot = [
+    { frame = 600, name = "no-memory-stick" },
+    { frame = 1000, name = "logo-japan-studio" },
+    { frame = 1500, name = "loading" },
+    { frame = 2400, name = "title" },
+]

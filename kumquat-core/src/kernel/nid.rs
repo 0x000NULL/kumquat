@@ -46,8 +46,15 @@ pub fn sha1(data: &[u8]) -> [u8; 20] {
     out
 }
 
-/// The NID of `name`.
+/// The NID of `name`. A function known only by its NID (one whose name is not public) is named
+/// `<library>_<NID in hex>`, as in `scePower_EBD177D6`, and that NID is used as it stands.
 pub fn nid(name: &str) -> u32 {
+    if let Some((_, hex)) = name.rsplit_once('_')
+        && hex.len() == 8
+        && hex.bytes().all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
+    {
+        return u32::from_str_radix(hex, 16).unwrap();
+    }
     let d = sha1(name.as_bytes());
     u32::from_le_bytes([d[0], d[1], d[2], d[3]])
 }
@@ -63,6 +70,13 @@ mod tests {
         assert_eq!(hex(sha1(b"abc")), "a9993e364706816aba3e25717850c26c9cd0d89d");
         assert_eq!(hex(sha1(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
         assert_eq!(hex(sha1(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")), "84983e441c3bd26ebaae4aa1f95129e5e54670f1");
+    }
+
+    #[test]
+    fn nid_only_names() {
+        assert_eq!(nid("scePower_EBD177D6"), 0xEBD1_77D6);
+        // Ordinary names hash even with an underscore.
+        assert_ne!(nid("sceKernelCreateThread"), 0);
     }
 
     #[test]

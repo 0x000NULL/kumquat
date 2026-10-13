@@ -1,0 +1,11 @@
+# Patapon with no memory stick: it asks "No Memory Stick Duo... Play game anyway?" with Retry
+# selected; UP selects Yes and X accepts.
+[[step]]
+at = 650
+buttons = ["UP"]
+frames = 4
+
+[[step]]
+at = 680
+buttons = ["CROSS"]
+frames = 4

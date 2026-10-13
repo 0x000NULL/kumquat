@@ -58,11 +58,11 @@ pub fn sample(c: &mut Ctx) {
     k.make |= buttons & !k.last;
     k.brk |= !buttons & k.last;
     k.last = buttons;
-    for w in c.k.threads.waiters(|w| *w == Wait::Ctrl) {
-        // The waiter's Read is re-run with the new sample: its v0 is set by finish_read.
+    for w in c.k.threads.waiters(|w| matches!(w, Wait::Ctrl { .. })) {
+        // The waiter's Read completes with the new sample: its v0 is the count.
         let Some(t) = c.k.threads.get(w) else { continue };
-        let (buf, n, negative) = (t.ctx.r[crate::cpu::reg::A0], t.ctx.r[crate::cpu::reg::A1], t.ctx.r[crate::cpu::reg::A2]);
-        let got = finish_read(c, buf, n, negative != 0);
+        let Wait::Ctrl { buf, n, negative } = t.wait else { continue };
+        let got = finish_read(c, buf, n, negative);
         c.k.threads.wake(w, got);
         c.k.resched = true;
     }
@@ -164,7 +164,7 @@ fn read(c: &mut Ctx, negative: bool) {
         return c.ret(got);
     }
     c.ret(0);
-    wait_until(c, Wait::Ctrl, None, 0);
+    wait_until(c, Wait::Ctrl { buf, n, negative }, None, 0);
 }
 
 fn sceCtrlReadBufferPositive(c: &mut Ctx) {

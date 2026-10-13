@@ -57,8 +57,13 @@ pub enum Wait {
     UmdStat(u32),
     /// An audio channel's previous buffer is still playing.
     Audio,
-    /// sceCtrlReadBuffer: the next sample.
-    Ctrl,
+    /// sceCtrlReadBuffer: the next sample, then up to `n` samples go to `buf` (inverted for
+    /// ReadBufferNegative).
+    Ctrl {
+        buf: u32,
+        n: u32,
+        negative: bool,
+    },
     /// sceKernelWaitEventFlag: until the pattern matches `want` under `mode`; `*out` then gets
     /// the pattern.
     EventFlag {
@@ -87,7 +92,7 @@ impl Wait {
             Wait::EventFlag { .. } => 4,
             Wait::ThreadEnd(_) => 9,
             Wait::LwMutex { .. } => 13,
-            Wait::Vblank | Wait::Ctrl => 20,
+            Wait::Vblank | Wait::Ctrl { .. } => 20,
             Wait::UmdStat(_) => 21,
             Wait::Audio => 22,
             Wait::ModuleStart { .. } => 9,

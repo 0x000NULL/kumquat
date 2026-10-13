@@ -1,0 +1,19 @@
+# Test-program screenshot goldens, run by kumquat-test/tests/golden.rs: each program (in the
+# repository, tests/roms/bin) runs and the picture's xxh3 must match at each shot. A shot is
+# taken after `frame` frames, or `settle` (default 2) frames after the program prints the `tty`
+# line. A hash is pinned only after the PNG has been reviewed
+# (KUMQUAT_GOLDEN_RECORD=1 writes them to target/golden/). A shot with no `hash` is awaiting
+# review: it is recorded and reported, not checked.
+
+# The M3 exit's own program: five pages of six GE feature tiles (tests/roms/gu/main.c).
+[[program]]
+name = "gu"
+path = "tests/roms/bin/gu.pbp"
+frames = 120
+shot = [
+    { tty = "gu: page 0 shown", name = "primitives" },
+    { tty = "gu: page 1 shown", name = "textures" },
+    { tty = "gu: page 2 shown", name = "3d" },
+    { tty = "gu: page 3 shown", name = "tests-ops-mipmaps-curves" },
+    { tty = "gu: page 4 shown", name = "blend-morph-skin-targets" },
+]
