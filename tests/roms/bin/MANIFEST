@@ -1,5 +1,15 @@
+0900f2b76126d81148d16d38bfcb83ef448a0080  bench/Makefile
+07ed083202126000f5ba2105ecc8bab46cdccdb3  bench/main.c
 7a15b79314416fc78b1d6543e960393f0dd64cf6  common/kq.c
 e5f7841324474bd0d32b118a8d054b07ca5f18be  common/kq.h
+d5a0fb8c7aecfa95fb14e15de726d4476f46d3cb  cpu/Makefile
+299dcf032045393ef4615ed9c08c8f18a8ac615c  cpu/branches.S
+a5492fc9964618b985a35bcda8e66ae6e6335d34  cpu/main.c
+4305fbc3e0059b633c19807b5ad564f7b879870c  fpu/Makefile
+b74a66b85f6faa3fa29bec25d6d46c9d4141f024  fpu/main.c
 be95dc6853ba14a1f5a002ee3a9e148195b16b81  hello/Makefile
 4ea41b66c1162593c25edf1a1e691986394d29ea  hello/main.c
+26aaf9726ebe801cb1f81a065ee4bd7b32e9a5e7  bin/bench.pbp
+4202ce3cc084019ac3b48ac41f6fb0432c737b18  bin/cpu.pbp
+51f629d677eb20e5746f60b0b67d69f217a7a1a1  bin/fpu.pbp
 c5cc5b14def84e834b82aa4d7b7c3300b7dbc42e  bin/hello.pbp

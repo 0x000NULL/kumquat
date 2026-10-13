@@ -7,6 +7,9 @@ Every test program and title with its result. Per-game hacks need a justificatio
 | Program | What it checks | Result |
 |---|---|---|
 | hello | newlib start-up through the HLE (module_start, threads, LwMutex, sysmem, stdio), TTY through sceIoWrite, a framebuffer through sceDisplay | 4/4 pass (M0) |
+| cpu | integer ALU, shifts and rotates, CLZ/CLO, SEB/SEH, WSBH/WSBW, BITREV, EXT/INS, MOVZ/MOVN, MIN/MAX, MULT/DIV, MADD/MSUB(U), LWL/LWR/SWL/SWR, sign extension, no load delay, LL/SC, delay slots, the branch-likely family, link registers | 74/74 pass (M1) |
+| fpu | ADD/SUB/MUL/DIV/SQRT.S, ABS/NEG/MOV.S, infinities, NaN, ROUND/TRUNC/CEIL/FLOOR.W.S, CVT.W.S under the four rounding modes, CVT.S.W, all sixteen compare conditions via BC1T, BC1FL nullification, LWC1/SWC1/MFC1/MTC1, FCR31 RM | 47/47 pass (M1) |
+| bench | not a test: the speed workload (PROGRESS "Speed"); its checksum is checked against a host computation | checksum matches |
 
 ## Public test suites
 
@@ -34,6 +37,10 @@ exclusions until a hardware recording settles them):
 - FCR0 reads 0.
 - FPU conversions of NaN and out-of-range values give 0x7FFFFFFF; denormals are IEEE (no flush).
 - INS with msb < pos leaves rt unchanged.
+- Whether a successful SC clears the link (so a second SC fails) is not tested; Kumquat clears it.
+- FPU arithmetic always rounds to nearest even: FCR31's rounding mode applies to CVT.W.S only.
+- FCR31: the writable bits are taken as 0x0183FFFF (RM, flags, enables, cause, C, FS); only RM is
+  tested.
 - The caches are not emulated (CACHE is a no-op; the kernel's cache calls only return).
 
 ## Kernel

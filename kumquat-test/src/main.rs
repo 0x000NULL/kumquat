@@ -35,6 +35,9 @@ struct Args {
     /// Treat the image as a self-checking test program: pass only on "<suite>: N/N passed".
     #[arg(long)]
     program: bool,
+    /// Print speed: instructions retired, host time, emulated MIPS, frames per host second.
+    #[arg(long)]
+    stats: bool,
 }
 
 fn run(a: &Args) -> anyhow::Result<bool> {
@@ -53,6 +56,7 @@ fn run(a: &Args) -> anyhow::Result<bool> {
         Some(base.with_file_name(format!("{stem}-{f}.png")))
     };
     let mut trace_printed = 0;
+    let t0 = std::time::Instant::now();
     for f in 0..a.frames {
         psp.kernel.buttons = script.buttons(f)?;
         psp.run_frame();
@@ -70,6 +74,16 @@ fn run(a: &Args) -> anyhow::Result<bool> {
         if psp.exit().is_some() || (a.program && kumquat_test::summary(psp.tty()).is_some()) {
             break;
         }
+    }
+    let secs = t0.elapsed().as_secs_f64();
+    if a.stats {
+        let n = psp.cpu.retired;
+        println!(
+            "retired={n} host={secs:.3}s mips={:.1} emulated={:.3}s fps={:.1}",
+            n as f64 / secs / 1e6,
+            psp.kernel.now as f64 / 1e12,
+            psp.kernel.vblanks as f64 / secs
+        );
     }
     if let Some(p) = &a.png {
         kumquat_test::write_png(&psp, p)?;

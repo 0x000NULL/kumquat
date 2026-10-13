@@ -7,7 +7,9 @@ use std::path::Path;
 fn check(name: &str, max_frames: u32) {
     let path = kumquat_test::own_roms().join(format!("{name}.pbp"));
     let (psp, s) = kumquat_test::run_test_program(&path, max_frames).unwrap();
-    assert!(psp.exit().is_none(), "{name}: stopped: {:?}\n{}", psp.exit(), psp.tty());
+    // A program may end with sceKernelExitGame; any other stop is a failure.
+    let clean = matches!(psp.exit(), None | Some(kumquat_core::kernel::Exit::Game));
+    assert!(clean, "{name}: stopped: {:?}\n{}", psp.exit(), psp.tty());
     let s = s.unwrap_or_else(|| panic!("{name}: no summary line\n{}", psp.tty()));
     assert!(s.all_passed(), "{name}: {}/{}\n{}", s.passed, s.total, psp.tty());
     assert!(psp.kernel.missing.is_empty(), "{name}: called functions Kumquat lacks: {:?}", psp.kernel.missing);
@@ -16,6 +18,16 @@ fn check(name: &str, max_frames: u32) {
 #[test]
 fn hello() {
     check("hello", 10);
+}
+
+#[test]
+fn cpu() {
+    check("cpu", 10);
+}
+
+#[test]
+fn fpu() {
+    check("fpu", 10);
 }
 
 /// The M0 exit: hello.pbp's first TTY line arrives through an HLE sceIoWrite on stdout.
@@ -68,4 +80,29 @@ fn own_roms_are_current() {
     for s in sources {
         assert!(listed.contains(&s), "{s} is not in tests/roms/bin/MANIFEST: rebuild tests/roms");
     }
+}
+
+/// bench's checksum, computed here the same way (it guards the speed workload's correctness).
+#[test]
+fn bench_checksum() {
+    const N: usize = 16384;
+    let mut buf: Vec<u32> = (0..N as u32).map(|i| i.wrapping_mul(2654435761)).collect();
+    let mut h: u32 = 0x811C9DC5;
+    for _ in 0..64 {
+        for v in buf.iter_mut() {
+            let mut x = v.wrapping_mul(1664525).wrapping_add(1013904223);
+            x ^= h >> 7;
+            *v = x;
+            h = (h ^ x).wrapping_mul(16777619);
+        }
+        let n = buf.iter().flat_map(|w| w.to_le_bytes()).filter(|&b| b > 0x80).count() as u32;
+        h = h.wrapping_add(n);
+    }
+    let mut f = 0.0f32;
+    for i in 1..200000 {
+        f += 1.0 / i as f32;
+    }
+    let want = format!("bench: checksum {h:08x} {:08x}", f.to_bits());
+    let psp = kumquat_test::run(&kumquat_test::own_roms().join("bench.pbp"), 600).unwrap();
+    assert!(psp.tty().contains(&want), "want {want}\ngot {}", psp.tty());
 }
