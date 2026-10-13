@@ -68,9 +68,30 @@ pub mod cmd {
     pub const OFFSET_X: u32 = 0x4C;
     pub const OFFSET_Y: u32 = 0x4D;
     pub const SHADE_MODE: u32 = 0x50;
+    pub const NORMAL_REVERSE: u32 = 0x51;
     pub const MATERIAL_UPDATE: u32 = 0x53;
+    pub const MATERIAL_EMISSIVE: u32 = 0x54;
     pub const AMBIENT_COLOR: u32 = 0x55;
+    pub const MATERIAL_DIFFUSE: u32 = 0x56;
+    pub const MATERIAL_SPECULAR: u32 = 0x57;
     pub const AMBIENT_ALPHA: u32 = 0x58;
+    pub const MATERIAL_SPECULAR_COEF: u32 = 0x5B;
+    pub const AMBIENT_LIGHT_COLOR: u32 = 0x5C;
+    pub const AMBIENT_LIGHT_ALPHA: u32 = 0x5D;
+    pub const LIGHT_MODE: u32 = 0x5E;
+    pub const LIGHT_TYPE0: u32 = 0x5F;
+    /// Per light, three apart: position x/y/z, direction, attenuation (constant, linear,
+    /// quadratic), and the ambient/diffuse/specular colours (one each).
+    pub const LIGHT0_POS: u32 = 0x63;
+    pub const LIGHT0_DIR: u32 = 0x6F;
+    pub const LIGHT0_ATTEN: u32 = 0x7B;
+    /// One per light.
+    pub const LIGHT0_EXPONENT: u32 = 0x87;
+    pub const LIGHT0_CUTOFF: u32 = 0x8B;
+    pub const LIGHT0_AMBIENT: u32 = 0x8F;
+    pub const LIGHT0_DIFFUSE: u32 = 0x90;
+    pub const LIGHT0_SPECULAR: u32 = 0x91;
+    pub const LIGHT_ENABLE0: u32 = 0x18;
     pub const CULL: u32 = 0x9B;
     pub const FBP: u32 = 0x9C;
     pub const FBW: u32 = 0x9D;
@@ -86,6 +107,7 @@ pub mod cmd {
     pub const TRX_DST_W: u32 = 0xB5;
     pub const TEX_SIZE0: u32 = 0xB8;
     pub const TEX_MAP_MODE: u32 = 0xC0;
+    pub const TEX_SHADE_MAP: u32 = 0xC1;
     pub const TEX_MODE: u32 = 0xC2;
     pub const TEX_FORMAT: u32 = 0xC3;
     pub const CLUT_LOAD: u32 = 0xC4;
@@ -94,6 +116,9 @@ pub mod cmd {
     pub const TEX_WRAP: u32 = 0xC7;
     pub const TEX_FUNC: u32 = 0xC9;
     pub const TEX_ENV_COLOR: u32 = 0xCA;
+    pub const FOG_FAR: u32 = 0xCD;
+    pub const FOG_RANGE: u32 = 0xCE;
+    pub const FOG_COLOR: u32 = 0xCF;
     pub const FB_FORMAT: u32 = 0xD2;
     pub const CLEAR_MODE: u32 = 0xD3;
     pub const SCISSOR1: u32 = 0xD4;

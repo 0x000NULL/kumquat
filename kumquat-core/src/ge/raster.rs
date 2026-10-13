@@ -23,6 +23,7 @@ struct Sv {
     uq: f32,
     vq: f32,
     cq: [f32; 4],
+    fq: f32,
 }
 
 /// The state a primitive draws with, read once from the registers.
@@ -48,6 +49,9 @@ struct Pipe {
     blend: Option<(u32, u32, u32, u32, u32)>,
     mask: u32,
     flat: bool,
+    fog: Option<[u32; 3]>,
+    /// Face culling: keep triangles whose screen-space signed area (y down) has this sign.
+    cull: Option<bool>,
 }
 
 impl Ge {
@@ -91,6 +95,13 @@ impl Ge {
             }),
             mask: (r(cmd::MASK_COLOR) & 0xFF_FFFF) | ((r(cmd::MASK_ALPHA) & 0xFF) << 24),
             flat: r(cmd::SHADE_MODE) & 1 == 0,
+            // CULL = 1 (sceGuFrontFace(GU_CW)) keeps faces clockwise in y-up space: after the
+            // viewport's y flip their area in y-down screen space is positive.
+            cull: (en(cmd::CULL_ENABLE) && !through).then(|| r(cmd::CULL) & 1 != 0),
+            fog: (en(cmd::FOG_ENABLE) && !through).then(|| {
+                let f = r(cmd::FOG_COLOR);
+                [f & 0xFF, (f >> 8) & 0xFF, (f >> 16) & 0xFF]
+            }),
         }
     }
 
@@ -152,7 +163,7 @@ impl Ge {
             (false, Some(t)) => (v.uv[0] * t.w as f32, v.uv[1] * t.h as f32),
             _ => (v.uv[0], v.uv[1]),
         };
-        Sv { x, y, z, q, uq: u * q, vq: vv * q, cq: v.color.map(|c| c * q) }
+        Sv { x, y, z, q, uq: u * q, vq: vv * q, cq: v.color.map(|c| c * q), fq: v.fog * q }
     }
 
     fn triangle(&mut self, mem: &mut Memory, pipe: &Pipe, t: [ClipV; 3]) {
@@ -182,6 +193,7 @@ impl Ge {
                     pos: [0, 1, 2, 3].map(|j| lerp(a.pos[j], b.pos[j])),
                     uv: [0, 1].map(|j| lerp(a.uv[j], b.uv[j])),
                     color: [0, 1, 2, 3].map(|j| lerp(a.color[j], b.color[j])),
+                    fog: lerp(a.fog, b.fog),
                 };
                 n += 1;
             }
@@ -197,6 +209,11 @@ impl Ge {
         if area == 0.0 || !area.is_finite() {
             return;
         }
+        if let Some(positive) = pipe.cull
+            && (area > 0.0) != positive
+        {
+            return;
+        }
         // Orient counter-clockwise (positive area) so one edge test fits both windings.
         let v = if area < 0.0 { [v[0], v[2], v[1]] } else { v };
         let area = area.abs();
@@ -210,9 +227,11 @@ impl Ge {
         // Edge i is opposite vertex i: e_i(p) > 0 inside. Top-left rule: a pixel on an edge
         // counts only for top or left edges.
         let edge = |a: &Sv, b: &Sv, x: f32, y: f32| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+        // With positive area (clockwise on a y-down screen) a left edge runs upward and the
+        // top edge runs left to right.
         let top_left = |a: &Sv, b: &Sv| {
             let (dx, dy) = (b.x - a.x, b.y - a.y);
-            (dy == 0.0 && dx < 0.0) || dy > 0.0
+            (dy == 0.0 && dx > 0.0) || dy < 0.0
         };
         let bias = [top_left(&v[1], &v[2]), top_left(&v[2], &v[0]), top_left(&v[0], &v[1])];
         let flat = pipe.flat.then_some(flat_color);
@@ -230,7 +249,8 @@ impl Ge {
                 let z = interp(&|p| p.z);
                 let (u, tv) = (interp(&|p| p.uq) / q, interp(&|p| p.vq) / q);
                 let color = flat.unwrap_or_else(|| [0, 1, 2, 3].map(|i| interp(&|p| p.cq[i]) / q));
-                self.fragment(mem, pipe, x, y, z, color, u, tv, area);
+                let fog = interp(&|p| p.fq) / q;
+                self.fragment(mem, pipe, x, y, z, color, u, tv, fog);
             }
         }
     }
@@ -253,7 +273,7 @@ impl Ge {
             let tv = if dy != 0.0 { va + (vb - va) * (y as f32 - pa.y) / dy } else { va };
             for x in sx..ex {
                 let u = if dx != 0.0 { ua + (ub - ua) * (x as f32 - pa.x) / dx } else { ua };
-                self.fragment(mem, pipe, x, y, pb.z, color, u, tv, 1.0);
+                self.fragment(mem, pipe, x, y, pb.z, color, u, tv, b.fog);
             }
         }
     }
@@ -268,7 +288,7 @@ impl Ge {
             let color = [0, 1, 2, 3].map(|k| l(pa.cq[k], pb.cq[k]) / q);
             let (x, y) = (l(pa.x, pb.x).floor() as i32, l(pa.y, pb.y).floor() as i32);
             if self.in_clip(pipe, x, y) {
-                self.fragment(mem, pipe, x, y, l(pa.z, pb.z), color, l(pa.uq, pb.uq) / q, l(pa.vq, pb.vq) / q, 1.0);
+                self.fragment(mem, pipe, x, y, l(pa.z, pb.z), color, l(pa.uq, pb.uq) / q, l(pa.vq, pb.vq) / q, l(pa.fq, pb.fq) / q);
             }
         }
     }
@@ -277,7 +297,7 @@ impl Ge {
         let p = self.project(pipe, a, pipe.tex.as_ref());
         let (x, y) = (p.x.floor() as i32, p.y.floor() as i32);
         if self.in_clip(pipe, x, y) {
-            self.fragment(mem, pipe, x, y, p.z, a.color, p.uq / p.q, p.vq / p.q, 1.0);
+            self.fragment(mem, pipe, x, y, p.z, a.color, p.uq / p.q, p.vq / p.q, a.fog);
         }
     }
 
@@ -285,11 +305,10 @@ impl Ge {
         x >= pipe.clip[0] && x <= pipe.clip[2] && y >= pipe.clip[1] && y <= pipe.clip[3]
     }
 
-    /// One pixel through the pipeline. `area` (the triangle's, 1 for others) is unused until
-    /// mipmapping chooses a level by it.
+    /// One pixel through the pipeline; `fog` is the interpolated fog factor (1 = none).
     #[allow(clippy::too_many_arguments)]
     #[inline]
-    fn fragment(&mut self, mem: &mut Memory, p: &Pipe, x: i32, y: i32, z: f32, c: [f32; 4], u: f32, v: f32, _area: f32) {
+    fn fragment(&mut self, mem: &mut Memory, p: &Pipe, x: i32, y: i32, z: f32, c: [f32; 4], u: f32, v: f32, fog: f32) {
         if !(0..1024).contains(&x) || !(0..1024).contains(&y) {
             return;
         }
@@ -320,6 +339,14 @@ impl Ge {
         if let Some(tex) = &p.tex {
             let t = tex.sample(self, mem, u, v, tex.linear_mag || tex.linear_min).map(|x| x as u32);
             col = tex_func(p.tex_func, col, t, p.env);
+        }
+        if let Some(fc) = p.fog
+            && fog < 1.0
+        {
+            let f = fog.max(0.0);
+            for i in 0..3 {
+                col[i] = (col[i] as f32 * f + fc[i] as f32 * (1.0 - f) + 0.5) as u32;
+            }
         }
         if let Some((func, r, mask)) = p.alpha_test
             && !test(func, col[3] & mask, r & mask)
