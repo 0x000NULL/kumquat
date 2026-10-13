@@ -307,16 +307,26 @@ impl Texture {
         let (fu, fv) = (u - 0.5, v - 0.5);
         let (x0, y0) = (floor_i32(fu), floor_i32(fv));
         let (ax, ay) = (fu - x0 as f32, fv - y0 as f32);
+        if ax == 0.0 && ay == 0.0 {
+            // On a texel centre the other three weights are 0, and the arithmetic below gives
+            // exactly the first texel (t + 0.5, truncated).
+            return texel(Self::wrap(x0, self.w, self.clamp_u), Self::wrap(y0, self.h, self.clamp_v));
+        }
         let xs = [Self::wrap(x0, self.w, self.clamp_u), Self::wrap(x0 + 1, self.w, self.clamp_u)];
         let ys = [Self::wrap(y0, self.h, self.clamp_v), Self::wrap(y0 + 1, self.h, self.clamp_v)];
-        let t = [texel(xs[0], ys[0]), texel(xs[1], ys[0]), texel(xs[0], ys[1]), texel(xs[1], ys[1])];
-        // Per channel, as four-lane arithmetic (the same operations in the same order).
-        let f = t.map(|c| c.map(|x| x as f32));
-        let (bx, by) = (1.0 - ax, 1.0 - ay);
-        let top: [f32; 4] = std::array::from_fn(|i| f[0][i] * bx + f[1][i] * ax);
-        let bot: [f32; 4] = std::array::from_fn(|i| f[2][i] * bx + f[3][i] * ax);
-        std::array::from_fn(|i| (top[i] * by + bot[i] * ay + 0.5) as u8)
+        bilerp([texel(xs[0], ys[0]), texel(xs[1], ys[0]), texel(xs[0], ys[1]), texel(xs[1], ys[1])], ax, ay)
     }
+}
+
+/// Bilinear interpolation of texels t (top left, top right, bottom left, bottom right) at
+/// fractions (ax, ay), per channel as four-lane arithmetic.
+#[inline(always)]
+pub(super) fn bilerp(t: [[u8; 4]; 4], ax: f32, ay: f32) -> [u8; 4] {
+    let f = t.map(|c| c.map(|x| x as f32));
+    let (bx, by) = (1.0 - ax, 1.0 - ay);
+    let top: [f32; 4] = std::array::from_fn(|i| f[0][i] * bx + f[1][i] * ax);
+    let bot: [f32; 4] = std::array::from_fn(|i| f[2][i] * bx + f[3][i] * ax);
+    std::array::from_fn(|i| (top[i] * by + bot[i] * ay + 0.5) as u8)
 }
 
 /// `Texture::texel_in`'s format when it is only known at run time.

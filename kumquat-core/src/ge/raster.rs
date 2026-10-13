@@ -991,6 +991,23 @@ mod tests {
     }
 
     #[test]
+    fn bilerp_on_a_texel_centre_is_the_texel() {
+        // Texture::filter skips the blend when both fractions are 0: check it would give t0.
+        // Channels are independent: every first texel against extreme and middle neighbours.
+        let edge = [0u8, 1, 127, 128, 254, 255];
+        for a in 0..=255u8 {
+            for b in edge {
+                for c in edge {
+                    for d in edge {
+                        let t = [[a; 4], [b; 4], [c; 4], [d; 4]];
+                        assert_eq!(super::super::texture::bilerp(t, 0.0, 0.0), t[0]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn floor_i32_is_floor() {
         let special = [
             0.0,
