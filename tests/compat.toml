@@ -12,13 +12,13 @@ id = "ULUS10002"
 input = "lumines.toml"
 # M3 (reviewed 2026-10-13; regression goldens, no hardware reference): the publisher logos, the title screen with no input, then the log-in screens to the menu.
 shot = [
-    { frame = 300, name = "logo-ubisoft", hash = "1c3009c0cf22065d" },
-    { frame = 600, name = "logo-bandai", hash = "ba366fbf02e15f01" },
-    { frame = 800, name = "logo-q", hash = "879775d60c4634c5" },
-    { frame = 1100, name = "title", hash = "ecf0194869c61bd6" },
-    { frame = 1390, name = "login-name", hash = "ed21e8796887c34a" },
-    { frame = 1690, name = "login-design", hash = "d46de079d8bce081" },
-    { frame = 1900, name = "menu", hash = "1404b52c215fee1c" },
+    { frame = 300, name = "logo-ubisoft", hash = "771e341c412d10e8" },
+    { frame = 600, name = "logo-bandai", hash = "0674eeff05bda046" },
+    { frame = 800, name = "logo-q", hash = "e1eecc6135f7a0cf" },
+    { frame = 1100, name = "title", hash = "68fca5e100d78c39" },
+    { frame = 1390, name = "login-name", hash = "02df5057a86116ab" },
+    { frame = 1690, name = "login-design", hash = "4d42c6029b6faa53" },
+    { frame = 1900, name = "menu", hash = "0dea3a1ac49fe174" },
 ]
 
 [[title]]
@@ -28,10 +28,10 @@ id = "UCUS98711"
 input = "patapon.toml"
 # M3 (reviewed 2026-10-13; regression goldens): the no-memory-stick question, the Japan Studio logo, loading, the title screen.
 shot = [
-    { frame = 600, name = "no-memory-stick", hash = "8d8d0300d9708d15" },
-    { frame = 1000, name = "logo-japan-studio", hash = "72934cf2ff134630" },
-    { frame = 1500, name = "loading", hash = "a3ac961de835c86b" },
-    { frame = 2400, name = "title", hash = "b42efa37a0543b25" },
+    { frame = 600, name = "no-memory-stick", hash = "ff0673d209f86029" },
+    { frame = 1000, name = "logo-japan-studio", hash = "1df16c8d2f0bf7e5" },
+    { frame = 1500, name = "loading", hash = "228e1c02e92a2de5" },
+    { frame = 2400, name = "title", hash = "5d494e1211d41feb" },
 ]
 
 [[title]]
@@ -39,11 +39,11 @@ name = "ridgeracer"
 image = "Ridge Racer (USA) (En,Fr,De,Es,It).chd"
 id = "ULUS10001"
 input = "ridgeracer.toml"
-# M4 (awaiting review): its own no-memory-stick prompt, the Namco logo, the Rally-X loading
+# M4 (reviewed 2026-10-13; regression goldens): its own no-memory-stick prompt, the Namco logo, the Rally-X loading
 # game, and the title screen.
 shot = [
-    { frame = 100, name = "no-memory-stick" },
-    { frame = 300, name = "logo-namco" },
-    { frame = 1000, name = "rally-x" },
-    { frame = 2000, name = "title" },
+    { frame = 100, name = "no-memory-stick", hash = "62a671d11106cf19" },
+    { frame = 300, name = "logo-namco", hash = "dd4e94b35e7d3b75" },
+    { frame = 1000, name = "rally-x", hash = "ce868ce247554b16" },
+    { frame = 2000, name = "title", hash = "4026347a103bb625" },
 ]

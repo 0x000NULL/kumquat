@@ -3,8 +3,11 @@
 //! test, blending, the write mask, and the framebuffer formats. Clear mode (CLEAR_MODE bit 0)
 //! writes colour, stencil (the alpha bits) and depth straight from the vertices.
 //!
-//! Pixels are sampled at integer coordinates with a top-left fill rule, so a quad with integer
-//! corners covers exactly [x0, x1) x [y0, y1), the same as a sprite. A logic op (LOGIC_OP, the
+//! Pixels are sampled at their centres (x + 0.5, y + 0.5), for coverage (with a top-left fill
+//! rule) and for every interpolated value, so a quad with integer corners covers exactly
+//! [x0, x1) x [y0, y1), the same as a sprite, and a 1:1 textured blit samples each texel at its
+//! centre. (Ridge Racer's title background is two mirrored halves that meet at x = 240: sampled
+//! at the pixel's corner, the right half reads one texel past its art.) A logic op (LOGIC_OP, the
 //! GU_CLEAR .. GU_SET order) replaces blending on the colour; the stencil keeps its own ops.
 //! Dithering adds DITH0-3's signed 4-bit entry for (x & 3, y & 3) to each colour component
 //! before a 16-bit framebuffer drops the low bits; a 32-bit framebuffer is not dithered.
@@ -231,10 +234,10 @@ impl Ge {
         // Orient counter-clockwise (positive area) so one edge test fits both windings.
         let v = if area < 0.0 { [v[0], v[2], v[1]] } else { v };
         let area = area.abs();
-        let min_x = v.iter().map(|p| p.x).fold(f32::INFINITY, f32::min).ceil().max(pipe.clip[0] as f32) as i32;
-        let max_x = v.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max).ceil().min(pipe.clip[2] as f32 + 1.0) as i32;
-        let min_y = v.iter().map(|p| p.y).fold(f32::INFINITY, f32::min).ceil().max(pipe.clip[1] as f32) as i32;
-        let max_y = v.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max).ceil().min(pipe.clip[3] as f32 + 1.0) as i32;
+        let min_x = (v.iter().map(|p| p.x).fold(f32::INFINITY, f32::min) - 0.5).ceil().max(pipe.clip[0] as f32) as i32;
+        let max_x = (v.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max) - 0.5).ceil().min(pipe.clip[2] as f32 + 1.0) as i32;
+        let min_y = (v.iter().map(|p| p.y).fold(f32::INFINITY, f32::min) - 0.5).ceil().max(pipe.clip[1] as f32) as i32;
+        let max_y = (v.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max) - 0.5).ceil().min(pipe.clip[3] as f32 + 1.0) as i32;
         if min_x >= max_x || min_y >= max_y {
             return;
         }
@@ -271,9 +274,9 @@ impl Ge {
         let (uqd, vqd, qd) = if per_pixel { (grad(&|p| p.uq), grad(&|p| p.vq), grad(&|p| p.q)) } else { Default::default() };
         let flat = pipe.flat.then_some(flat_color);
         for y in min_y..max_y {
-            let fy = y as f32;
+            let fy = y as f32 + 0.5;
             for x in min_x..max_x {
-                let fx = x as f32;
+                let fx = x as f32 + 0.5;
                 let w = [edge(&v[1], &v[2], fx, fy), edge(&v[2], &v[0], fx, fy), edge(&v[0], &v[1], fx, fy)];
                 if (0..3).any(|i| w[i] < 0.0 || (w[i] == 0.0 && !bias[i])) {
                     continue;
@@ -306,19 +309,19 @@ impl Ge {
         let (x0, x1) = (pa.x.min(pb.x), pa.x.max(pb.x));
         let (y0, y1) = (pa.y.min(pb.y), pa.y.max(pb.y));
         let (dx, dy) = (pb.x - pa.x, pb.y - pa.y);
-        let sx = x0.ceil().max(pipe.clip[0] as f32) as i32;
-        let ex = x1.ceil().min(pipe.clip[2] as f32 + 1.0) as i32;
-        let sy = y0.ceil().max(pipe.clip[1] as f32) as i32;
-        let ey = y1.ceil().min(pipe.clip[3] as f32 + 1.0) as i32;
+        let sx = (x0 - 0.5).ceil().max(pipe.clip[0] as f32) as i32;
+        let ex = (x1 - 0.5).ceil().min(pipe.clip[2] as f32 + 1.0) as i32;
+        let sy = (y0 - 0.5).ceil().max(pipe.clip[1] as f32) as i32;
+        let ey = (y1 - 0.5).ceil().min(pipe.clip[3] as f32 + 1.0) as i32;
         let color = b.color;
         let du = if dx != 0.0 { ((ub - ua) / dx).abs() } else { 0.0 };
         let dv = if dy != 0.0 { ((vb - va) / dy).abs() } else { 0.0 };
         self.lod = if du.max(dv) > 0.0 { du.max(dv).log2() } else { 0.0 };
         self.lod_w = 1.0;
         for y in sy..ey {
-            let tv = if dy != 0.0 { va + (vb - va) * (y as f32 - pa.y) / dy } else { va };
+            let tv = if dy != 0.0 { va + (vb - va) * (y as f32 + 0.5 - pa.y) / dy } else { va };
             for x in sx..ex {
-                let u = if dx != 0.0 { ua + (ub - ua) * (x as f32 - pa.x) / dx } else { ua };
+                let u = if dx != 0.0 { ua + (ub - ua) * (x as f32 + 0.5 - pa.x) / dx } else { ua };
                 self.fragment(mem, pipe, x, y, pb.z, color, u, tv, b.fog);
             }
         }

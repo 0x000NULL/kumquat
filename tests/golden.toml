@@ -5,7 +5,7 @@
 # (KUMQUAT_GOLDEN_RECORD=1 writes them to target/golden/). A shot with no `hash` is awaiting
 # review: it is recorded and reported, not checked.
 
-# Reviewed: gu (M3, 2026-10-13). Regression goldens: Kumquat's own renders with no hardware
+# Reviewed: gu (M3, 2026-10-13; re-pinned 2026-10-13 after the pixel-centre sampling fix). Regression goldens: Kumquat's own renders with no hardware
 # reference; gu's 18 exact readback checks (own_programs.rs) are the correctness check.
 
 # The M3 exit's own program: five pages of six GE feature tiles (tests/roms/gu/main.c).
@@ -14,9 +14,9 @@ name = "gu"
 path = "tests/roms/bin/gu.pbp"
 frames = 120
 shot = [
-    { tty = "gu: page 0 shown", name = "primitives", hash = "a6f5f7a0e7bfee44" },
-    { tty = "gu: page 1 shown", name = "textures", hash = "207ad24fa0e45a0a" },
-    { tty = "gu: page 2 shown", name = "3d", hash = "512fb7dfab33b08f" },
-    { tty = "gu: page 3 shown", name = "tests-ops-mipmaps-curves", hash = "102366a704e13c4f" },
-    { tty = "gu: page 4 shown", name = "blend-morph-skin-targets", hash = "eb3e07e7bcc18fb1" },
+    { tty = "gu: page 0 shown", name = "primitives", hash = "78f23cbd6d59666e" },
+    { tty = "gu: page 1 shown", name = "textures", hash = "3ce37c8c809d79d8" },
+    { tty = "gu: page 2 shown", name = "3d", hash = "5345da3ba30b3bb3" },
+    { tty = "gu: page 3 shown", name = "tests-ops-mipmaps-curves", hash = "41ea45880ae18957" },
+    { tty = "gu: page 4 shown", name = "blend-morph-skin-targets", hash = "bf883ff384b30853" },
 ]
