@@ -202,6 +202,10 @@ pub struct Kernel {
     pub vblanks: u64,
     /// The savedata utility's status (sceUtilitySavedataGetStatus).
     pub savedata_status: u32,
+    /// The on-screen keyboard's status (sceUtilityOskGetStatus).
+    pub osk_status: u32,
+    /// The message dialog's status (sceUtilityMsgDialogGetStatus).
+    pub msg_status: u32,
     /// sceMpeg's rings and handles.
     pub mpeg: mpeg::Mpeg,
     pub next_vblank: u64,
@@ -265,6 +269,8 @@ impl Kernel {
             modules: Vec::new(),
             vblanks: 0,
             savedata_status: 0,
+            osk_status: 0,
+            msg_status: 0,
             mpeg: mpeg::Mpeg::default(),
             next_vblank: VBLANK_PS,
             buttons: 0,

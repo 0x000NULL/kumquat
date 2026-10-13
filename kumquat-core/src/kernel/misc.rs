@@ -106,6 +106,15 @@ pub static UTILITY: Library = Library {
         func!(sceUtilitySavedataGetStatus, 0),
         func!(sceUtilitySavedataUpdate, 1),
         func!(sceUtilitySavedataShutdownStart, 0),
+        func!(sceUtilityOskInitStart, 1),
+        func!(sceUtilityOskGetStatus, 0),
+        func!(sceUtilityOskUpdate, 1),
+        func!(sceUtilityOskShutdownStart, 0),
+        func!(sceUtilityMsgDialogInitStart, 1),
+        func!(sceUtilityMsgDialogGetStatus, 0),
+        func!(sceUtilityMsgDialogUpdate, 1),
+        func!(sceUtilityMsgDialogShutdownStart, 0),
+        func!(sceUtilityMsgDialogAbort, 0),
     ],
 };
 
@@ -159,6 +168,133 @@ fn sceUtilitySavedataShutdownStart(c: &mut Ctx) {
         return c.ret(0x8011_0001);
     }
     c.k.savedata_status = 4;
+    c.ret(0);
+}
+
+// The on-screen keyboard (psputility_osk.h), basic until M6 brings a keyboard: the player
+// "enters" each field's initial text, or OSK_DEFAULT when it has none. Status (psputility.h
+// PSP_UTILITY_DIALOG_*): 1 init, 2 visible, 3 quit (the game shuts it down), 4 finished, 0.
+
+const OSK_DEFAULT: &str = "KUMQUAT";
+
+/// SceUtilityOskParams: the 48-byte dialog header, datacount, data; each SceUtilityOskData is
+/// 52 bytes: ..., intext at 32, outtextlength 36 (the output buffer, in characters), outtext 40,
+/// result 44, outtextlimit 48 (the most characters the player may enter).
+fn sceUtilityOskInitStart(c: &mut Ctx) {
+    let p = c.arg(0);
+    if c.k.osk_status != 0 {
+        return c.ret(0x8011_0001);
+    }
+    let (count, data) = (c.mem.read32(p + 48), c.mem.read32(p + 52));
+    for i in 0..count.min(16) {
+        let d = data + 52 * i;
+        let (intext, buf_len, out, limit) = (c.mem.read32(d + 32), c.mem.read32(d + 36), c.mem.read32(d + 40), c.mem.read32(d + 48));
+        let mut text: Vec<u16> = Vec::new();
+        if intext != 0 {
+            while text.len() < 512 {
+                let ch = c.mem.read16(intext + 2 * text.len() as u32);
+                if ch == 0 {
+                    break;
+                }
+                text.push(ch);
+            }
+        }
+        if text.is_empty() {
+            text = OSK_DEFAULT.encode_utf16().collect();
+        }
+        // At most `limit` characters, and the buffer (`buf_len` characters) keeps its NUL.
+        text.truncate((limit as usize).min((buf_len as usize).saturating_sub(1)));
+        if out != 0 {
+            for (k, ch) in text.iter().chain([0u16].iter()).enumerate() {
+                c.mem.write16(out + 2 * k as u32, *ch);
+            }
+        }
+        if let Some(t) = c.k.trace.as_mut() {
+            t.push(format!("  osk field {i}: {:?}", String::from_utf16_lossy(&text)));
+        }
+        // PSP_UTILITY_OSK_RESULT_CHANGED: the player accepted the text.
+        c.mem.write32(d + 44, 2);
+    }
+    c.mem.write32(p + 28, 0);
+    c.k.osk_status = 1;
+    c.ret(0);
+}
+
+fn sceUtilityOskGetStatus(c: &mut Ctx) {
+    let s = c.k.osk_status;
+    c.k.osk_status = match s {
+        1 => 2,
+        2 => 3,
+        4 => 0,
+        s => s,
+    };
+    c.ret(s);
+}
+
+fn sceUtilityOskUpdate(c: &mut Ctx) {
+    c.ret(0);
+}
+
+fn sceUtilityOskShutdownStart(c: &mut Ctx) {
+    if c.k.osk_status != 3 {
+        return c.ret(0x8011_0001);
+    }
+    c.k.osk_status = 4;
+    c.ret(0);
+}
+
+// The message dialog (psputility_msgdialog.h), basic until M6 draws it: the player takes the
+// default button at once (Yes, or No with PSP_UTILITY_MSGDIALOG_OPTION_DEFAULT_NO). The
+// message goes to --trace-hle. Status as the other dialogs: 1, 2, 3, then 4, 0.
+
+/// pspUtilityMsgDialogParams: the dialog header (48 bytes), unknown, mode, errorValue,
+/// message[512] at 60, options at 572, buttonPressed at 576.
+fn sceUtilityMsgDialogInitStart(c: &mut Ctx) {
+    let p = c.arg(0);
+    if c.k.msg_status != 0 {
+        return c.ret(0x8011_0001);
+    }
+    let (msg, err) = (c.mem.cstr(p + 60, 512), c.mem.read32(p + 56));
+    if let Some(t) = c.k.trace.as_mut() {
+        t.push(format!("  message dialog: {msg:?} (error value {err:#x})"));
+    }
+    let options = c.mem.read32(p + 572);
+    // PSP_UTILITY_MSGDIALOG_RESULT_YES = 1, _NO = 2.
+    c.mem.write32(p + 576, if options & 0x100 != 0 { 2 } else { 1 });
+    c.mem.write32(p + 28, 0);
+    c.k.msg_status = 1;
+    c.ret(0);
+}
+
+fn sceUtilityMsgDialogGetStatus(c: &mut Ctx) {
+    let s = c.k.msg_status;
+    c.k.msg_status = match s {
+        1 => 2,
+        2 => 3,
+        4 => 0,
+        s => s,
+    };
+    c.ret(s);
+}
+
+fn sceUtilityMsgDialogUpdate(c: &mut Ctx) {
+    c.ret(0);
+}
+
+fn sceUtilityMsgDialogShutdownStart(c: &mut Ctx) {
+    if c.k.msg_status != 3 {
+        return c.ret(0x8011_0001);
+    }
+    c.k.msg_status = 4;
+    c.ret(0);
+}
+
+/// Closes the dialog as if dismissed.
+fn sceUtilityMsgDialogAbort(c: &mut Ctx) {
+    if c.k.msg_status == 0 {
+        return c.ret(0x8011_0001);
+    }
+    c.k.msg_status = 3;
     c.ret(0);
 }
 
