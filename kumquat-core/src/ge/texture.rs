@@ -183,6 +183,39 @@ impl Texture {
         [c[0] as u8, c[1] as u8, c[2] as u8, alpha as u8]
     }
 
+    /// The texture's bytes as one slice starting at `addr`, when every texel lies inside one
+    /// memory region (no mirror wrap, nothing unmapped); `None` sends fetches the long way.
+    #[inline]
+    fn source<'m>(&self, mem: &'m Memory) -> Option<&'m [u8]> {
+        if self.format >= 8 {
+            return None;
+        }
+        // The last texel's address is the highest (addresses grow with x and y in both layouts);
+        // a swizzled block reaches at most 128 bytes past its start.
+        let span = (self.texel_addr(self.w - 1, self.h - 1) - self.addr) as usize + 128;
+        mem.slice(self.addr).filter(|s| s.len() >= span)
+    }
+
+    /// The texel at (x, y), read from `src` (see `source`) or through `fetch`.
+    #[inline(always)]
+    fn texel(&self, ge: &Ge, mem: &Memory, src: Option<&[u8]>, x: u32, y: u32) -> [u8; 4] {
+        let Some(s) = src else {
+            return self.fetch(ge, mem, x, y);
+        };
+        let o = (self.texel_addr(x, y) - self.addr) as usize;
+        match self.format {
+            0..=2 => color8(self.format, u16::from_le_bytes([s[o], s[o + 1]]) as u32),
+            3 => [s[o], s[o + 1], s[o + 2], s[o + 3]],
+            4 => {
+                let b = s[o] as u32;
+                self.clut_color(ge, if x & 1 != 0 { b >> 4 } else { b & 0xF })
+            }
+            5 => self.clut_color(ge, s[o] as u32),
+            6 => self.clut_color(ge, u16::from_le_bytes([s[o], s[o + 1]]) as u32),
+            _ => self.clut_color(ge, u32::from_le_bytes([s[o], s[o + 1], s[o + 2], s[o + 3]])),
+        }
+    }
+
     /// Level `n` as a texture of its own.
     fn level(&self, n: u32) -> Texture {
         let [addr, bufw, w, h] = self.levels[n as usize];
@@ -230,10 +263,11 @@ impl Texture {
     /// Samples at texel coordinates (u, v): nearest, or bilinear between the four nearest
     /// texel centres.
     pub fn sample(&self, ge: &Ge, mem: &Memory, u: f32, v: f32, linear: bool) -> [u8; 4] {
+        let src = self.source(mem);
         if !linear {
             let x = Self::wrap(u.floor() as i32, self.w, self.clamp_u);
             let y = Self::wrap(v.floor() as i32, self.h, self.clamp_v);
-            return self.fetch(ge, mem, x, y);
+            return self.texel(ge, mem, src, x, y);
         }
         let (fu, fv) = (u - 0.5, v - 0.5);
         let (x0, y0) = (fu.floor() as i32, fv.floor() as i32);
@@ -241,10 +275,10 @@ impl Texture {
         let xs = [Self::wrap(x0, self.w, self.clamp_u), Self::wrap(x0 + 1, self.w, self.clamp_u)];
         let ys = [Self::wrap(y0, self.h, self.clamp_v), Self::wrap(y0 + 1, self.h, self.clamp_v)];
         let t = [
-            self.fetch(ge, mem, xs[0], ys[0]),
-            self.fetch(ge, mem, xs[1], ys[0]),
-            self.fetch(ge, mem, xs[0], ys[1]),
-            self.fetch(ge, mem, xs[1], ys[1]),
+            self.texel(ge, mem, src, xs[0], ys[0]),
+            self.texel(ge, mem, src, xs[1], ys[0]),
+            self.texel(ge, mem, src, xs[0], ys[1]),
+            self.texel(ge, mem, src, xs[1], ys[1]),
         ];
         let mut out = [0u8; 4];
         for (i, o) in out.iter_mut().enumerate() {

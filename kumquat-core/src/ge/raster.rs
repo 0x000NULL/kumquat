@@ -316,6 +316,12 @@ impl Ge {
     /// and the texture coordinates spread linearly across it.
     fn sprite(&mut self, mem: &mut Memory, pipe: &Pipe, a: &ClipV, b: &ClipV) {
         let (pa, pb) = (self.project(pipe, a, pipe.tex.as_ref()), self.project(pipe, b, pipe.tex.as_ref()));
+        if let Some(flags) = pipe.clear
+            && flags & 3 == 3
+            && self.clear_fill(mem, pipe, &pa, &pb, b.color, flags & 4 != 0)
+        {
+            return;
+        }
         let (ua, va) = (pa.uq / pa.q, pa.vq / pa.q);
         let (ub, vb) = (pb.uq / pb.q, pb.vq / pb.q);
         let (x0, x1) = (pa.x.min(pb.x), pa.x.max(pb.x));
@@ -337,6 +343,40 @@ impl Ge {
                 self.fragment(mem, pipe, x, y, pb.z, color, u, tv, b.fog);
             }
         }
+    }
+
+    /// A clear-mode sprite that writes all of colour and alpha: the same value in every pixel
+    /// (what `fragment` writes in clear mode, without reading anything), and its depth. Returns
+    /// false, having drawn nothing, when the colour and depth rectangles share memory (row
+    /// fills would then write in a different order from the pixel path).
+    fn clear_fill(&mut self, mem: &mut Memory, pipe: &Pipe, pa: &Sv, pb: &Sv, color: [f32; 4], depth: bool) -> bool {
+        let sx = (pa.x.min(pb.x) - 0.5).ceil().max(pipe.clip[0] as f32) as i32;
+        let ex = (pa.x.max(pb.x) - 0.5).ceil().min(pipe.clip[2] as f32 + 1.0).min(1024.0) as i32;
+        let sy = (pa.y.min(pb.y) - 0.5).ceil().max(pipe.clip[1] as f32) as i32;
+        let ey = (pa.y.max(pb.y) - 0.5).ceil().min(pipe.clip[3] as f32 + 1.0).min(1024.0) as i32;
+        if sx >= ex || sy >= ey {
+            return true;
+        }
+        let n = (ex - sx) as u32;
+        let v = pack(pipe.fb_fmt, color.map(|c| c.clamp(0.0, 255.0) as u32));
+        let bpp = if pipe.fb_fmt == 3 { 4 } else { 2 };
+        let span = |base: u32, stride: u32, bpp: u32| {
+            (base + (sy as u32 * stride + sx as u32) * bpp, base + ((ey - 1) as u32 * stride + ex as u32) * bpp)
+        };
+        let (f0, f1) = span(pipe.fb, pipe.fb_stride, bpp);
+        let (z0, z1) = span(pipe.zb, pipe.zb_stride, 2);
+        if depth && f0 < z1 && z0 < f1 {
+            return false;
+        }
+        let z = pb.z.clamp(0.0, 65535.0) as u32;
+        for y in sy..ey {
+            fill(mem, pipe.fb + (y as u32 * pipe.fb_stride + sx as u32) * bpp, bpp, n, v);
+            if depth {
+                fill(mem, pipe.zb + (y as u32 * pipe.zb_stride + sx as u32) * 2, 2, n, z);
+            }
+            self.pixels += n as u64;
+        }
+        true
     }
 
     pub(super) fn line(&mut self, mem: &mut Memory, pipe: &Pipe, a: &ClipV, b: &ClipV) {
@@ -607,19 +647,48 @@ fn read_fb(mem: &Memory, a: u32, fmt: u32) -> [u32; 4] {
     }
 }
 
+/// RGBA 0-255 packed in a framebuffer format.
+#[inline]
+fn pack(fmt: u32, c: [u32; 4]) -> u32 {
+    match fmt {
+        0 => (c[0] >> 3) | ((c[1] >> 2) << 5) | ((c[2] >> 3) << 11),
+        1 => (c[0] >> 3) | ((c[1] >> 3) << 5) | ((c[2] >> 3) << 10) | ((c[3] >> 7) << 15),
+        2 => (c[0] >> 4) | ((c[1] >> 4) << 4) | ((c[2] >> 4) << 8) | ((c[3] >> 4) << 12),
+        _ => c[0] | (c[1] << 8) | (c[2] << 16) | (c[3] << 24),
+    }
+}
+
+/// Writes `n` copies of the `bpp`-byte value `v` from `a` on: straight into the buffer when the
+/// run stays inside one region, else one write at a time (as the pixel path would).
+fn fill(mem: &mut Memory, a: u32, bpp: u32, n: u32, v: u32) {
+    let len = (n * bpp) as usize;
+    if let Some(s) = mem.slice_mut(a)
+        && s.len() >= len
+    {
+        if bpp == 4 {
+            s[..len].as_chunks_mut::<4>().0.iter_mut().for_each(|p| *p = v.to_le_bytes());
+        } else {
+            s[..len].as_chunks_mut::<2>().0.iter_mut().for_each(|p| *p = (v as u16).to_le_bytes());
+        }
+        return;
+    }
+    for i in 0..n {
+        if bpp == 4 {
+            mem.write32(a + i * 4, v);
+        } else {
+            mem.write16(a + i * 2, v as u16);
+        }
+    }
+}
+
 /// Writes RGBA 0-255 in the framebuffer's format, keeping the bits set in `mask` (ABGR8888).
 #[inline]
 fn write_fb(mem: &mut Memory, a: u32, fmt: u32, c: [u32; 4], mask: u32) {
+    let v = pack(fmt, c);
     if fmt == 3 {
-        let v = c[0] | (c[1] << 8) | (c[2] << 16) | (c[3] << 24);
         let v = if mask != 0 { (v & !mask) | (mem.peek32(a) & mask) } else { v };
         return mem.write32(a, v);
     }
-    let v = match fmt {
-        0 => (c[0] >> 3) | ((c[1] >> 2) << 5) | ((c[2] >> 3) << 11),
-        1 => (c[0] >> 3) | ((c[1] >> 3) << 5) | ((c[2] >> 3) << 10) | ((c[3] >> 7) << 15),
-        _ => (c[0] >> 4) | ((c[1] >> 4) << 4) | ((c[2] >> 4) << 8) | ((c[3] >> 4) << 12),
-    };
     let m = if mask == 0 {
         0
     } else {
