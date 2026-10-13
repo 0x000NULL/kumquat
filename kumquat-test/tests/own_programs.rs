@@ -120,3 +120,10 @@ fn kernel() {
 fn gu() {
     check("gu", 120);
 }
+
+/// The M4 gate's own program: the VFPU (tests/roms/vfpu), exact where hardware is exact and
+/// within 2^-16 for the transcendentals.
+#[test]
+fn vfpu() {
+    check("vfpu", 10);
+}

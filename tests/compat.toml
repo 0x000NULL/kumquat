@@ -33,3 +33,17 @@ shot = [
     { frame = 1500, name = "loading", hash = "a3ac961de835c86b" },
     { frame = 2400, name = "title", hash = "b42efa37a0543b25" },
 ]
+
+[[title]]
+name = "ridgeracer"
+image = "Ridge Racer (USA) (En,Fr,De,Es,It).chd"
+id = "ULUS10001"
+input = "ridgeracer.toml"
+# M4 (awaiting review): its own no-memory-stick prompt, the Namco logo, the Rally-X loading
+# game, and the title screen.
+shot = [
+    { frame = 100, name = "no-memory-stick" },
+    { frame = 300, name = "logo-namco" },
+    { frame = 1000, name = "rally-x" },
+    { frame = 2000, name = "title" },
+]

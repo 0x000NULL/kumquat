@@ -1,0 +1,16 @@
+# Ridge Racer with no memory stick: X on its "No Memory Stick Duo found... Press OK" prompt,
+# SELECT to leave the Rally-X loading game, START to skip the intro movie.
+[[step]]
+at = 200
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 1300
+buttons = ["SELECT"]
+frames = 4
+
+[[step]]
+at = 1700
+buttons = ["START"]
+frames = 4
