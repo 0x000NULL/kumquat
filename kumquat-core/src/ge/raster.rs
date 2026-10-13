@@ -62,7 +62,10 @@ pub(super) struct Pipe {
 }
 
 impl Ge {
-    pub(super) fn pipe(&self, through: bool) -> Pipe {
+    pub(super) fn pipe(&mut self, through: bool) -> Pipe {
+        if self.enabled(cmd::TEXTURE_ENABLE) && (4..=7).contains(&(self.reg(cmd::TEX_FORMAT) & 0xF)) {
+            self.refresh_clut();
+        }
         let r = |c| self.reg(c);
         let en = |c| self.enabled(c);
         let clear = (r(cmd::CLEAR_MODE) & 1 != 0).then(|| (r(cmd::CLEAR_MODE) >> 8) & 7);
@@ -273,21 +276,30 @@ impl Ge {
         };
         let (uqd, vqd, qd) = if per_pixel { (grad(&|p| p.uq), grad(&|p| p.vq), grad(&|p| p.q)) } else { Default::default() };
         let flat = pipe.flat.then_some(flat_color);
+        // The attributes as columns, one per vertex: q, z, uq, vq, the colour, fog.
+        let attr = v.map(|p| [p.q, p.z, p.uq, p.vq, p.cq[0], p.cq[1], p.cq[2], p.cq[3], p.fq]);
         for y in min_y..max_y {
             let fy = y as f32 + 0.5;
+            let mut entered = false;
             for x in min_x..max_x {
                 let fx = x as f32 + 0.5;
                 let w = [edge(&v[1], &v[2], fx, fy), edge(&v[2], &v[0], fx, fy), edge(&v[0], &v[1], fx, fy)];
                 if (0..3).any(|i| w[i] < 0.0 || (w[i] == 0.0 && !bias[i])) {
+                    // Each edge test is monotonic in x, so a row's pixels are one run: past
+                    // it, nothing more on this row is inside.
+                    if entered {
+                        break;
+                    }
                     continue;
                 }
+                entered = true;
                 let b = w.map(|e| e / area);
-                let interp = |f: &dyn Fn(&Sv) -> f32| b[0] * f(&v[0]) + b[1] * f(&v[1]) + b[2] * f(&v[2]);
-                let q = interp(&|p| p.q);
-                let z = interp(&|p| p.z);
-                let (u, tv) = (interp(&|p| p.uq) / q, interp(&|p| p.vq) / q);
-                let color = flat.unwrap_or_else(|| [0, 1, 2, 3].map(|i| interp(&|p| p.cq[i]) / q));
-                let fog = interp(&|p| p.fq) / q;
+                let interp = |k: usize| b[0] * attr[0][k] + b[1] * attr[1][k] + b[2] * attr[2][k];
+                let q = interp(0);
+                let z = interp(1);
+                let (u, tv) = (interp(2) / q, interp(3) / q);
+                let color = flat.unwrap_or_else(|| [interp(4) / q, interp(5) / q, interp(6) / q, interp(7) / q]);
+                let fog = interp(8) / q;
                 if per_pixel {
                     // d(A/Q) = (dA - (A/Q) dQ) / Q.
                     let (ux, uy) = ((uqd.0 - u * qd.0) / q, (uqd.1 - u * qd.1) / q);

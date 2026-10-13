@@ -187,6 +187,10 @@ pub struct Ge {
     stack: Vec<(u32, u32)>,
     /// The loaded CLUT (up to 1 KB), as CLUT_LOAD copied it.
     pub clut: [u8; 1024],
+    /// The CLUT decoded to RGBA for the format in `clut_rgba_fmt` (u32::MAX: stale), indexed
+    /// like the hardware's lookup (up to 0x1FF; 32-bit entries repeat every 256).
+    clut_rgba: Box<[[u8; 4]; 512]>,
+    clut_rgba_fmt: u32,
     /// The vertex buffer PRIM reuses.
     verts: Vec<vertex::ClipV>,
     /// Counters for --stats: commands, primitives, pixels written.
@@ -199,6 +203,27 @@ pub struct Ge {
     lod_w: f32,
     /// When set, every command run is logged here (`pc: cmd arg`), for --ge-trace.
     pub trace: Option<Vec<String>>,
+}
+
+impl Ge {
+    /// Brings the decoded CLUT up to date with CLUT_FORMAT (before a primitive samples it).
+    fn refresh_clut(&mut self) {
+        let fmt = self.reg(cmd::CLUT_FORMAT) & 3;
+        if self.clut_rgba_fmt == fmt {
+            return;
+        }
+        for (i, e) in self.clut_rgba.iter_mut().enumerate() {
+            let c = if fmt == 3 {
+                let o = (i * 4) & 0x3FF;
+                u32::from_le_bytes([self.clut[o], self.clut[o + 1], self.clut[o + 2], self.clut[o + 3]])
+            } else {
+                let o = (i * 2) & 0x3FF;
+                u16::from_le_bytes([self.clut[o], self.clut[o + 1]]) as u32
+            };
+            *e = texture::color8(fmt, c);
+        }
+        self.clut_rgba_fmt = fmt;
+    }
 }
 
 impl Default for Ge {
@@ -220,6 +245,8 @@ impl Default for Ge {
             offset: 0,
             stack: Vec::new(),
             clut: [0; 1024],
+            clut_rgba: Box::new([[0; 4]; 512]),
+            clut_rgba_fmt: u32::MAX,
             verts: Vec::new(),
             commands: 0,
             prims: 0,
@@ -447,6 +474,7 @@ impl Ge {
                 for (i, b) in self.clut[..n].iter_mut().enumerate() {
                     *b = mem.peek8(src + i as u32);
                 }
+                self.clut_rgba_fmt = u32::MAX;
             }
             cmd::TRX_START => self.transfer(mem, arg & 1 != 0),
             _ => {}

@@ -10,7 +10,6 @@
 //! minification filter (TEX_FILTER bits 0-2): bit 0 linear within a level, bit 2 mipmapped,
 //! bit 1 linear between the two nearest levels.
 
-use super::vertex::color;
 use super::{Ge, cmd};
 use crate::mem::Memory;
 
@@ -26,8 +25,7 @@ pub struct Texture {
     pub clamp_u: bool,
     pub clamp_v: bool,
     pub linear_mag: bool,
-    /// CLUT format (0-3), shift, mask and start (in 16-entry units).
-    pub clut_fmt: u32,
+    /// CLUT shift, mask and start (in 16-entry units); the colours are Ge's decoded CLUT.
     pub clut_shift: u32,
     pub clut_mask: u32,
     pub clut_start: u32,
@@ -35,6 +33,8 @@ pub struct Texture {
     pub levels: [[u32; 4]; 8],
     pub max_level: u32,
     pub min_filter: u32,
+    /// Bits per texel (4 for DXT, whose blocks are addressed separately).
+    pub bits: u32,
     /// TEX_LEVEL mode (0 auto, 1 constant, 2 slope), bias in levels, TEX_LOD_SLOPE.
     pub level_mode: u32,
     pub bias: f32,
@@ -69,33 +69,28 @@ impl Texture {
             clamp_u: wrap & 1 != 0,
             clamp_v: (wrap >> 8) & 1 != 0,
             linear_mag: (filter >> 8) & 1 != 0,
-            clut_fmt: clut & 3,
             clut_shift: (clut >> 2) & 0x1F,
             clut_mask: (clut >> 8) & 0xFF,
             clut_start: (clut >> 16) & 0x1F,
             levels: [0, 1, 2, 3, 4, 5, 6, 7].map(level),
             max_level: (ge.reg(cmd::TEX_MODE) >> 16) & 7,
             min_filter: filter & 7,
+            bits: match ge.reg(cmd::TEX_FORMAT) & 0xF {
+                0..=2 | 6 => 16,
+                3 | 7 => 32,
+                5 => 8,
+                _ => 4,
+            },
             level_mode: lv & 3,
             bias: ((lv >> 16) & 0xFF) as u8 as i8 as f32 / 16.0,
             slope: ge.regf(cmd::TEX_LOD_SLOPE),
         }
     }
 
-    fn bits(&self) -> u32 {
-        match self.format {
-            0..=2 | 6 => 16,
-            3 | 7 => 32,
-            4 => 4,
-            5 => 8,
-            _ => 4,
-        }
-    }
-
     /// The byte address of texel (x, y) for formats of at least 8 bits, or of its byte for T4.
     #[inline]
     fn texel_addr(&self, x: u32, y: u32) -> u32 {
-        let bits = self.bits();
+        let bits = self.bits;
         let bx = x * bits / 8;
         if !self.swizzled {
             return self.addr + y * (self.bufw * bits / 8) + bx;
@@ -106,22 +101,17 @@ impl Texture {
         self.addr + block * 128 + (y % 8) * 16 + (bx % 16)
     }
 
+    #[inline]
     fn clut_color(&self, ge: &Ge, index: u32) -> [u8; 4] {
         let i = ((index >> self.clut_shift) & self.clut_mask) | (self.clut_start << 4);
-        let c = if self.clut_fmt == 3 {
-            let o = (i as usize * 4) & 0x3FF;
-            u32::from_le_bytes([ge.clut[o], ge.clut[o + 1], ge.clut[o + 2], ge.clut[o + 3]])
-        } else {
-            let o = (i as usize * 2) & 0x3FF;
-            u16::from_le_bytes([ge.clut[o], ge.clut[o + 1]]) as u32
-        };
-        to_u8(color(4 + self.clut_fmt, c))
+        ge.clut_rgba[i as usize & 0x1FF]
     }
 
     /// The texel at integer (x, y), already wrapped or clamped.
+    #[inline]
     pub fn fetch(&self, ge: &Ge, mem: &Memory, x: u32, y: u32) -> [u8; 4] {
         match self.format {
-            0..=2 => to_u8(color(4 + self.format, mem.peek16(self.texel_addr(x, y)) as u32)),
+            0..=2 => color8(self.format, mem.peek16(self.texel_addr(x, y)) as u32),
             3 => mem.peek32(self.texel_addr(x, y)).to_le_bytes(),
             4 => {
                 let b = mem.peek8(self.texel_addr(x, y)) as u32;
@@ -146,7 +136,7 @@ impl Texture {
         let c0 = mem.peek16(b + 4) as u32;
         let c1 = mem.peek16(b + 6) as u32;
         let rgb = |c: u32| {
-            let c = color(4, c);
+            let c = color8(0, c);
             [c[0] as u32, c[1] as u32, c[2] as u32]
         };
         let (a0, a1) = (rgb(c0), rgb(c1));
@@ -266,7 +256,15 @@ impl Texture {
     }
 }
 
+/// A texel or CLUT entry in pixel format `fmt` (0-3: 5650, 5551, 4444, 8888) as RGBA 0-255;
+/// the integer twin of `vertex::color`.
 #[inline]
-fn to_u8(c: [f32; 4]) -> [u8; 4] {
-    c.map(|x| x as u8)
+pub(super) fn color8(fmt: u32, v: u32) -> [u8; 4] {
+    let c5 = |x: u32| ((x << 3) | (x >> 2)) as u8;
+    match fmt {
+        0 => [c5(v & 31), (((v >> 5) & 63) << 2 | ((v >> 5) & 63) >> 4) as u8, c5((v >> 11) & 31), 255],
+        1 => [c5(v & 31), c5((v >> 5) & 31), c5((v >> 10) & 31), if v & 0x8000 != 0 { 255 } else { 0 }],
+        2 => [((v & 15) * 17) as u8, (((v >> 4) & 15) * 17) as u8, (((v >> 8) & 15) * 17) as u8, (((v >> 12) & 15) * 17) as u8],
+        _ => v.to_le_bytes(),
+    }
 }
