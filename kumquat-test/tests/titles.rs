@@ -8,9 +8,8 @@
 fn lumines_reaches_its_first_screen() {
     let Some(dir) = kumquat_test::roms_dir() else { return };
     let path = dir.join("Lumines - Puzzle Fusion (USA) (En,Ja).chd");
-    if !path.exists() {
-        return;
-    }
+    // Only an unset KUMQUAT_ROMS skips: a missing (renamed) image must not pass the gate.
+    assert!(path.exists(), "KUMQUAT_ROMS is set but {} is missing", path.display());
     let mut psp = kumquat_test::open(&path).unwrap();
     for _ in 0..300 {
         psp.run_frame();
