@@ -31,8 +31,8 @@ name, so a test can poke a module in isolation.
 
 | Function | Status |
 |---|---|
-| sceKernelCreateEventFlag, DeleteEventFlag, SetEventFlag, ClearEventFlag | basic (Lumines) |
-| sceKernelWaitEventFlag(CB), PollEventFlag, CancelEventFlag, ReferEventFlagStatus | basic |
+| sceKernelCreateEventFlag, DeleteEventFlag, SetEventFlag, ClearEventFlag, WaitEventFlag, PollEventFlag | done (kernel) |
+| sceKernelWaitEventFlagCB, CancelEventFlag, ReferEventFlagStatus | basic |
 
 ## SysMemUserForUser (`kernel/sysmem.rs`)
 

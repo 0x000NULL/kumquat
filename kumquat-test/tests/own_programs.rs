@@ -106,3 +106,10 @@ fn bench_checksum() {
     let psp = kumquat_test::run(&kumquat_test::own_roms().join("bench.pbp"), 600).unwrap();
     assert!(psp.tty().contains(&want), "want {want}\ngot {}", psp.tty());
 }
+
+/// The M2 gate's own program: threads, semaphores, event flags, LwMutex, delays, callbacks,
+/// vblank and its sub-interrupt handler, and a GE list with its finish callback.
+#[test]
+fn kernel() {
+    check("kernel", 30);
+}

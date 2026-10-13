@@ -9,6 +9,7 @@ Every test program and title with its result. Per-game hacks need a justificatio
 | hello | newlib start-up through the HLE (module_start, threads, LwMutex, sysmem, stdio), TTY through sceIoWrite, a framebuffer through sceDisplay | 4/4 pass (M0) |
 | cpu | integer ALU, shifts and rotates, CLZ/CLO, SEB/SEH, WSBH/WSBW, BITREV, EXT/INS, MOVZ/MOVN, MIN/MAX, MULT/DIV, MADD/MSUB(U), LWL/LWR/SWL/SWR, sign extension, no load delay, LL/SC, delay slots, the branch-likely family, link registers | 74/74 pass (M1) |
 | fpu | ADD/SUB/MUL/DIV/SQRT.S, ABS/NEG/MOV.S, infinities, NaN, ROUND/TRUNC/CEIL/FLOOR.W.S, CVT.W.S under the four rounding modes, CVT.S.W, all sixteen compare conditions via BC1T, BC1FL nullification, LWC1/SWC1/MFC1/MTC1, FCR31 RM | 47/47 pass (M1) |
+| kernel | threads and priorities (preemption on StartThread and on a semaphore signal), thread arguments and exit status, semaphores (poll, overflow, timeout), event flags (AND/OR, WAITCLEAR, Clear, Poll), the recursive LwMutex against another thread, DelayThread timing, wakeup counting, callbacks (Notify, Check, counts, arguments), vblank and a vblank sub-interrupt handler, a GE list (clear, sprite, exclusive edges) with its finish callback | 66/66 pass (M2) |
 | bench | not a test: the speed workload (PROGRESS "Speed"); its checksum is checked against a host computation | checksum matches |
 
 ## Public test suites
@@ -19,7 +20,7 @@ None used yet (docs/CLEAN-ROOM.md "Test suites").
 
 | Title | Boot executable | Result |
 |---|---|---|
-| Lumines (ULUS10002) | plain BOOT.BIN (PRX, 796208 bytes) | boots: the Ubisoft logo by frame 300, the log-in (name entry) screen by frame 900; no missing NIDs, no faults; silent (SAS is M5) |
+| Lumines (ULUS10002) | plain BOOT.BIN (PRX, 796208 bytes) | **M2 gate** (titles.rs, behaviour only, no hash pinned): boots: the Ubisoft logo by frame 300, the log-in (name entry) screen by frame 900; no missing NIDs, no faults; silent (SAS is M5) |
 | Patapon (UCUS98711) | plain BOOT.BIN (static ELF, 2380452 bytes) | not booted yet |
 | Daxter (UCUS98618) | **encrypted only**: BOOT.BIN is 4949041 zero bytes, EBOOT.BIN `~PSP` | found 2026-10-13; cannot boot |
 | Tekken: Dark Resurrection (ULUS10139) | **encrypted only**: BOOT.BIN is 4835824 zero bytes, EBOOT.BIN `~PSP` | found 2026-10-13; cannot boot |
