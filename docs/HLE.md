@@ -6,7 +6,7 @@ none is copied. A call to a function not listed lands in `Kernel::missing` (and 
 with a0-a3) and returns 0.
 
 A function whose name is not public is named `<library>_<NID>` (`scePower_EBD177D6`), and that
-NID is used as it stands (`nid()` recognises the form). Each one's behaviour is inferred from
+NID is used as it stands (`nid()` recognises the form). Each one's behaviour is inferred (not documented anywhere we may read) from
 how titles call it, and the inference is written next to it below.
 
 Status: **done** (behaves as documented, covered by a test program), **basic** (works for the

@@ -16,12 +16,20 @@ Every test program and title with its result. Per-game hacks need a justificatio
 
 None used yet (docs/CLEAN-ROOM.md "Test suites").
 
+## Goldens
+
+The pinned hashes in tests/golden.toml (the gu pages) and tests/compat.toml are **regression
+goldens**: Kumquat's own renders, reviewed by eye, with no hardware reference.
+The GE's correctness check is gu's 18 exact pixel readbacks (own_programs.rs `gu`). Known GE
+gaps: the VRAM depth mirror at 0x04600000 (pspsdk zbufferfog) is not emulated; dithering is
+applied to 16-bit framebuffers only; clipping is against w > 0, not the near plane.
+
 ## Titles (KUMQUAT_ROMS)
 
 | Title | Boot executable | Result |
 |---|---|---|
-| Lumines (ULUS10002) | plain BOOT.BIN (PRX, 796208 bytes) | **M2 gate** (titles.rs, behaviour only). M3 checkpoints in tests/compat.toml (awaiting review): the Ubisoft, Bandai and Q Entertainment logos (frames 300, 600, 800), the title screen with no input (1100), then with tests/inputs/lumines.toml the log-in screens (name, design) and the main menu (1900). No missing NIDs, no faults; silent (SAS is M5) |
-| Patapon (UCUS98711) | plain BOOT.BIN (static ELF, 2380452 bytes) | boots: without a memory stick it asks "No Memory Stick Duo... Play game anyway?"; answered Yes (tests/inputs/patapon.toml) it reaches the title screen (logo, NEW GAME / CONTINUE) by frame 2000. M3 checkpoints in tests/compat.toml (awaiting review): the question (600), the Japan Studio logo (1000), loading (1500), the title (2400). Two functions known only by NID, inferred from its calls (HLE.md). Its disc modules (libccc, libfont, psmf, wrapped in `~SCE`) are Sony's and HLE'd. With a memory stick (`--ms`) the screen stays black: open, see PROGRESS |
+| Lumines (ULUS10002) | plain BOOT.BIN (PRX, 796208 bytes) | **M2 gate** (titles.rs, behaviour only). **M3 exit** checkpoints pinned in tests/compat.toml (reviewed 2026-10-13): the Ubisoft, Bandai and Q Entertainment logos (frames 300, 600, 800), the title screen with no input (1100), then with tests/inputs/lumines.toml the log-in screens (name, design) and the main menu (1900). No missing NIDs, no faults; silent (SAS is M5). (The M2 note of a name-entry screen at frame 900 was a sceCtrl bug feeding inverted buttons, fixed in 27359e3: the logos and title screen were being skipped.) |
+| Patapon (UCUS98711) | plain BOOT.BIN (static ELF, 2380452 bytes) | boots: without a memory stick it asks "No Memory Stick Duo... Play game anyway?"; answered Yes (tests/inputs/patapon.toml) it reaches the title screen (logo, NEW GAME / CONTINUE) by frame 2000. **M3 exit** checkpoints pinned in tests/compat.toml (reviewed 2026-10-13): the question (600), the Japan Studio logo (1000), loading (1500), the title (2400). Two functions known only by NID, inferred from its calls (HLE.md). Its disc modules (libccc, libfont, psmf, wrapped in `~SCE`) are Sony's and HLE'd. With a memory stick (`--ms`) the screen stays black: open, see PROGRESS |
 | Ridge Racer (ULUS10001) | plain BOOT.BIN (PRX, 2585164 bytes); its kmodule PRXs are `~PSP` (Sony system modules, HLE'd) | exit title (replaces Tekken; the M4 exit is its title screen); not booted yet |
 | Ratchet & Clank: Size Matters (UCUS98633) | plain BOOT.BIN (PRX, 403789 bytes); its game PRXs are plain | exit title (replaces Daxter); not booted yet |
 | Daxter (UCUS98618) | **encrypted only**: BOOT.BIN is 4949041 zero bytes, EBOOT.BIN `~PSP` | **cannot boot (encrypted-only)**: the decrypter is deferred (2026-10-13); no longer an exit title |

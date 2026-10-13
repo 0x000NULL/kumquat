@@ -10,15 +10,15 @@ name = "lumines"
 image = "Lumines - Puzzle Fusion (USA) (En,Ja).chd"
 id = "ULUS10002"
 input = "lumines.toml"
-# M3: the publisher logos, the title screen with no input, then the log-in screens to the menu.
+# M3 (reviewed 2026-10-13; regression goldens, no hardware reference): the publisher logos, the title screen with no input, then the log-in screens to the menu.
 shot = [
-    { frame = 300, name = "logo-ubisoft" },
-    { frame = 600, name = "logo-bandai" },
-    { frame = 800, name = "logo-q" },
-    { frame = 1100, name = "title" },
-    { frame = 1390, name = "login-name" },
-    { frame = 1690, name = "login-design" },
-    { frame = 1900, name = "menu" },
+    { frame = 300, name = "logo-ubisoft", hash = "1c3009c0cf22065d" },
+    { frame = 600, name = "logo-bandai", hash = "ba366fbf02e15f01" },
+    { frame = 800, name = "logo-q", hash = "879775d60c4634c5" },
+    { frame = 1100, name = "title", hash = "ecf0194869c61bd6" },
+    { frame = 1390, name = "login-name", hash = "ed21e8796887c34a" },
+    { frame = 1690, name = "login-design", hash = "d46de079d8bce081" },
+    { frame = 1900, name = "menu", hash = "1404b52c215fee1c" },
 ]
 
 [[title]]
@@ -26,10 +26,10 @@ name = "patapon"
 image = "Patapon (USA).chd"
 id = "UCUS98711"
 input = "patapon.toml"
-# M3: the no-memory-stick question, the Japan Studio logo, loading, the title screen.
+# M3 (reviewed 2026-10-13; regression goldens): the no-memory-stick question, the Japan Studio logo, loading, the title screen.
 shot = [
-    { frame = 600, name = "no-memory-stick" },
-    { frame = 1000, name = "logo-japan-studio" },
-    { frame = 1500, name = "loading" },
-    { frame = 2400, name = "title" },
+    { frame = 600, name = "no-memory-stick", hash = "8d8d0300d9708d15" },
+    { frame = 1000, name = "logo-japan-studio", hash = "72934cf2ff134630" },
+    { frame = 1500, name = "loading", hash = "a3ac961de835c86b" },
+    { frame = 2400, name = "title", hash = "b42efa37a0543b25" },
 ]
