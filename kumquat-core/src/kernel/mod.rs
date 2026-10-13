@@ -29,6 +29,7 @@ pub mod mpeg;
 pub mod nid;
 pub mod pool;
 pub mod rtc;
+pub mod savedata;
 pub mod sync;
 pub mod sysmem;
 pub mod thread;
@@ -204,6 +205,8 @@ pub struct Kernel {
     pub savedata_status: u32,
     /// The on-screen keyboard's status (sceUtilityOskGetStatus).
     pub osk_status: u32,
+    /// The vblank count when it entered that status.
+    pub osk_since: u64,
     /// The message dialog's status (sceUtilityMsgDialogGetStatus).
     pub msg_status: u32,
     /// sceMpeg's rings and handles.
@@ -270,6 +273,7 @@ impl Kernel {
             vblanks: 0,
             savedata_status: 0,
             osk_status: 0,
+            osk_since: 0,
             msg_status: 0,
             mpeg: mpeg::Mpeg::default(),
             next_vblank: VBLANK_PS,

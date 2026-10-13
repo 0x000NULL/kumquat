@@ -211,9 +211,9 @@ encoded rate, loops, and decodes to silence.
 | sceKernelLibcTime, LibcClock, LibcGettimeofday | done (fixed epoch) |
 | sceUtilityGetSystemParamInt, GetSystemParamString | done |
 | sceUtilityLoadModule, UnloadModule, LoadNetModule, UnloadNetModule, LoadAvModule, UnloadAvModule | stub (the modules are HLE'd) |
-| sceUtilityOskInitStart, GetStatus, Update, ShutdownStart | basic until M6: each field gets its initial text (or "KUMQUAT"), result CHANGED |
+| sceUtilityOskInitStart, GetStatus, Update, ShutdownStart | basic until M6: each field gets its initial text (or "KUMQUAT"), result CHANGED; 10 frames opening, 30 visible, 10 closing |
 | sceUtilityMsgDialogInitStart, GetStatus, Update, ShutdownStart, Abort | basic until M6: the default button at once; the message goes to --trace-hle |
-| sceUtilitySavedataInitStart, GetStatus, Update, ShutdownStart | basic until M6: no memory stick, so each request finishes with its mode's NO_MEMSTICK result; status 1, 2, 3 then 4, 0 (Ridge Racer) |
+| sceUtilitySavedataInitStart, GetStatus, Update, ShutdownStart | basic until M6 (kernel/savedata.rs): requests run at once on ms0:/PSP/SAVEDATA/<game><save>/ (LOAD/SAVE and the LIST, AUTO, READ/WRITE/MAKE, DELETE/ERASE, SIZES, LIST, FILES and GETSIZE modes; list modes take the first fitting name; secure files kept plain); with no memory stick, each mode's NO_MEMSTICK result. Status 1, 2, 3 then 4, 0 |
 | scePowerSet/GetClockFrequency family | done (the CPU clock sets emulated speed) |
 | scePower_EBD177D6 | done, as SetClockFrequency: Patapon calls it with (333, 333, 166) and (222, 222, 111), that call's (pll, cpu, bus) |
 | scePower battery, lock, tick, callbacks | stub |

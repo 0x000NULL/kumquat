@@ -120,30 +120,18 @@ pub static UTILITY: Library = Library {
 
 // The utility modules (network, AV codecs, fonts, ...) are firmware: their libraries are HLE'd,
 // so loading one only succeeds.
-// The savedata utility (psputility_savedata.h), basic until M6: there is no memory stick, so
-// every request finishes at once with its mode's NO_MEMSTICK result (numbers from uofw's
-// utility_savedata.h). Status (pspsdk): 1 starting, 2 running, 3 finished, 4 shutting down,
+// The savedata utility (psputility_savedata.h): requests run at once (kernel/savedata.rs), basic
+// until M6 adds the dialog. Status (pspsdk): 1 starting, 2 running, 3 finished, 4 shutting down,
 // 0 idle; each GetStatus moves it on one step.
-
-/// The result of a SceUtilitySavedataParam mode (PspUtilitySavedataMode) with no memory stick.
-fn savedata_no_ms(mode: u32) -> u32 {
-    match mode {
-        0 | 2 | 4 => 0x8011_0301,      // AUTOLOAD, LOAD, LISTLOAD
-        1 | 3 | 5 => 0x8011_0381,      // AUTOSAVE, SAVE, LISTSAVE
-        6 | 7 | 9 | 10 => 0x8011_0341, // the deletes
-        8 => 0x8011_03C1,              // SIZES
-        _ => 0x8011_0321,              // the read/write modes
-    }
-}
 
 fn sceUtilitySavedataInitStart(c: &mut Ctx) {
     let p = c.arg(0);
     if c.k.savedata_status != 0 {
         return c.ret(0x8011_0001); // SCE_UTILITY_ERROR_INVALID_STATUS (busy)
     }
-    // pspUtilityDialogCommon is 48 bytes, result at 28; the mode follows it.
-    let mode = c.mem.read32(p + 48);
-    c.mem.write32(p + 28, savedata_no_ms(mode));
+    // pspUtilityDialogCommon is 48 bytes, its result at 28.
+    let result = super::savedata::request(c, p);
+    c.mem.write32(p + 28, result);
     c.k.savedata_status = 1;
     c.ret(0);
 }
@@ -217,17 +205,27 @@ fn sceUtilityOskInitStart(c: &mut Ctx) {
     }
     c.mem.write32(p + 28, 0);
     c.k.osk_status = 1;
+    c.k.osk_since = c.k.vblanks;
     c.ret(0);
 }
 
+/// Frames the keyboard spends opening, being typed in, and closing (as a player would, so a
+/// game sees each state for a while).
+const OSK_FRAMES: [u64; 3] = [10, 30, 10];
+
 fn sceUtilityOskGetStatus(c: &mut Ctx) {
     let s = c.k.osk_status;
-    c.k.osk_status = match s {
-        1 => 2,
-        2 => 3,
-        4 => 0,
+    let held = c.k.vblanks.saturating_sub(c.k.osk_since);
+    let next = match s {
+        1 if held >= OSK_FRAMES[0] => 2,
+        2 if held >= OSK_FRAMES[1] => 3,
+        4 if held >= OSK_FRAMES[2] => 0,
         s => s,
     };
+    if next != s {
+        c.k.osk_status = next;
+        c.k.osk_since = c.k.vblanks;
+    }
     c.ret(s);
 }
 
@@ -240,6 +238,7 @@ fn sceUtilityOskShutdownStart(c: &mut Ctx) {
         return c.ret(0x8011_0001);
     }
     c.k.osk_status = 4;
+    c.k.osk_since = c.k.vblanks;
     c.ret(0);
 }
 

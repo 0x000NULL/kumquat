@@ -77,7 +77,7 @@ impl Io {
         }
     }
 
-    fn ms_path(&self, rest: &str) -> Option<PathBuf> {
+    pub(crate) fn ms_path(&self, rest: &str) -> Option<PathBuf> {
         let mut p = self.ms_root.clone()?;
         for part in rest.split('/').filter(|s| !s.is_empty()) {
             p.push(part);
