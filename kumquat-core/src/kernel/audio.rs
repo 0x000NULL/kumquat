@@ -355,7 +355,36 @@ fn sceAudioOutput2GetRestSample(c: &mut Ctx) {
 /// the right length, and every voice reads as ended.
 pub static SAS: Library = Library {
     name: "sceSasCore",
-    funcs: &[func!(__sceSasInit, 5), func!(__sceSasCore, 2), func!(__sceSasCoreWithMix, 4), func!(__sceSasGetEndFlag, 1)],
+    funcs: &[
+        func!(__sceSasInit, 5),
+        func!(__sceSasCore, 2),
+        func!(__sceSasCoreWithMix, 4),
+        func!(__sceSasGetEndFlag, 1),
+        func!(__sceSasGetPauseFlag, 1),
+        func!(__sceSasGetEnvelopeHeight, 2),
+        func!(__sceSasGetGrain, 1),
+        func!(__sceSasGetOutputmode, 1),
+        func!(__sceSasSetVoice, 5),
+        func!(__sceSasSetVoicePCM, 5),
+        func!(__sceSasSetPitch, 3),
+        func!(__sceSasSetVolume, 6),
+        func!(__sceSasSetADSR, 7),
+        func!(__sceSasSetADSRmode, 7),
+        func!(__sceSasSetSL, 3),
+        func!(__sceSasSetSimpleADSR, 4),
+        func!(__sceSasSetNoise, 3),
+        func!(__sceSasSetKeyOn, 2),
+        func!(__sceSasSetKeyOff, 2),
+        func!(__sceSasSetPause, 3),
+        func!(__sceSasSetGrain, 2),
+        func!(__sceSasSetOutputmode, 2),
+        func!(__sceSasSetTrianglarWave, 3),
+        func!(__sceSasSetSteepWave, 3),
+        func!(__sceSasRevType, 2),
+        func!(__sceSasRevParam, 3),
+        func!(__sceSasRevEVOL, 3),
+        func!(__sceSasRevVON, 3),
+    ],
 };
 
 fn __sceSasInit(c: &mut Ctx) {
@@ -379,4 +408,86 @@ fn __sceSasCoreWithMix(c: &mut Ctx) {
 
 fn __sceSasGetEndFlag(c: &mut Ctx) {
     c.ret(0xFFFF_FFFF);
+}
+
+fn __sceSasGetPauseFlag(c: &mut Ctx) {
+    c.ret(0);
+}
+
+fn __sceSasGetEnvelopeHeight(c: &mut Ctx) {
+    c.ret(0);
+}
+
+fn __sceSasGetGrain(c: &mut Ctx) {
+    let v = c.k.audio.sas_grain;
+    c.ret(v);
+}
+
+fn __sceSasGetOutputmode(c: &mut Ctx) {
+    let v = c.k.audio.sas_mode;
+    c.ret(v);
+}
+
+// The voice and reverb setters: accepted and ignored until the SAS mixer (M5).
+fn __sceSasSetVoice(c: &mut Ctx) {
+    c.ret(0);
+}
+fn __sceSasSetVoicePCM(c: &mut Ctx) {
+    c.ret(0);
+}
+fn __sceSasSetPitch(c: &mut Ctx) {
+    c.ret(0);
+}
+fn __sceSasSetVolume(c: &mut Ctx) {
+    c.ret(0);
+}
+fn __sceSasSetADSR(c: &mut Ctx) {
+    c.ret(0);
+}
+fn __sceSasSetADSRmode(c: &mut Ctx) {
+    c.ret(0);
+}
+fn __sceSasSetSL(c: &mut Ctx) {
+    c.ret(0);
+}
+fn __sceSasSetSimpleADSR(c: &mut Ctx) {
+    c.ret(0);
+}
+fn __sceSasSetNoise(c: &mut Ctx) {
+    c.ret(0);
+}
+fn __sceSasSetKeyOn(c: &mut Ctx) {
+    c.ret(0);
+}
+fn __sceSasSetKeyOff(c: &mut Ctx) {
+    c.ret(0);
+}
+fn __sceSasSetPause(c: &mut Ctx) {
+    c.ret(0);
+}
+fn __sceSasSetGrain(c: &mut Ctx) {
+    c.k.audio.sas_grain = c.arg(1);
+    c.ret(0);
+}
+fn __sceSasSetOutputmode(c: &mut Ctx) {
+    c.k.audio.sas_mode = c.arg(1);
+    c.ret(0);
+}
+fn __sceSasSetTrianglarWave(c: &mut Ctx) {
+    c.ret(0);
+}
+fn __sceSasSetSteepWave(c: &mut Ctx) {
+    c.ret(0);
+}
+fn __sceSasRevType(c: &mut Ctx) {
+    c.ret(0);
+}
+fn __sceSasRevParam(c: &mut Ctx) {
+    c.ret(0);
+}
+fn __sceSasRevEVOL(c: &mut Ctx) {
+    c.ret(0);
+}
+fn __sceSasRevVON(c: &mut Ctx) {
+    c.ret(0);
 }

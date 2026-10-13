@@ -1,0 +1,364 @@
+//! The GE, the PSP's graphics engine: a display-list processor in front of a software
+//! rasteriser. Sources: the pspsdk's (BSD) libgu, read as the description of the commands and
+//! their argument layouts (src/gu/guInternal.h numbers them; each sceGu* function shows a
+//! command's fields), and pspgu.h for the vertex, texture, blend and test encodings
+//! (docs/CLEAN-ROOM.md).
+//!
+//! A command is one word: the command in bits 31:24 and a 24-bit argument. The GE keeps the last
+//! argument of every command (`regs`), which is all of its state apart from the matrices and the
+//! CLUT. Lists run synchronously: [`Ge::run`] executes from a PC to END or to the stall address
+//! and reports why it stopped; time does not pass while the GE draws (COMPAT).
+
+mod raster;
+mod texture;
+mod vertex;
+
+use crate::mem::Memory;
+
+pub mod cmd {
+    pub const NOP: u32 = 0x00;
+    pub const VADDR: u32 = 0x01;
+    pub const IADDR: u32 = 0x02;
+    pub const PRIM: u32 = 0x04;
+    pub const BEZIER: u32 = 0x05;
+    pub const SPLINE: u32 = 0x06;
+    pub const BBOX: u32 = 0x07;
+    pub const JUMP: u32 = 0x08;
+    pub const BJUMP: u32 = 0x09;
+    pub const CALL: u32 = 0x0A;
+    pub const RET: u32 = 0x0B;
+    pub const END: u32 = 0x0C;
+    pub const SIGNAL: u32 = 0x0E;
+    pub const FINISH: u32 = 0x0F;
+    pub const BASE: u32 = 0x10;
+    pub const VTYPE: u32 = 0x12;
+    pub const OFFSET_ADDR: u32 = 0x13;
+    pub const ORIGIN: u32 = 0x14;
+    pub const LIGHTING_ENABLE: u32 = 0x17;
+    pub const CULL_ENABLE: u32 = 0x1D;
+    pub const TEXTURE_ENABLE: u32 = 0x1E;
+    pub const FOG_ENABLE: u32 = 0x1F;
+    pub const DITHER_ENABLE: u32 = 0x20;
+    pub const BLEND_ENABLE: u32 = 0x21;
+    pub const ALPHA_TEST_ENABLE: u32 = 0x22;
+    pub const Z_TEST_ENABLE: u32 = 0x23;
+    pub const STENCIL_ENABLE: u32 = 0x24;
+    pub const COLOR_TEST_ENABLE: u32 = 0x27;
+    pub const LOGIC_OP_ENABLE: u32 = 0x28;
+    pub const BONE_NUM: u32 = 0x2A;
+    pub const BONE_DATA: u32 = 0x2B;
+    pub const WORLD_NUM: u32 = 0x3A;
+    pub const WORLD_DATA: u32 = 0x3B;
+    pub const VIEW_NUM: u32 = 0x3C;
+    pub const VIEW_DATA: u32 = 0x3D;
+    pub const PROJ_NUM: u32 = 0x3E;
+    pub const PROJ_DATA: u32 = 0x3F;
+    pub const TGEN_NUM: u32 = 0x40;
+    pub const TGEN_DATA: u32 = 0x41;
+    pub const VP_XSCALE: u32 = 0x42;
+    pub const VP_YSCALE: u32 = 0x43;
+    pub const VP_ZSCALE: u32 = 0x44;
+    pub const VP_XCENTER: u32 = 0x45;
+    pub const VP_YCENTER: u32 = 0x46;
+    pub const VP_ZCENTER: u32 = 0x47;
+    pub const TEX_SCALE_U: u32 = 0x48;
+    pub const TEX_SCALE_V: u32 = 0x49;
+    pub const TEX_OFFSET_U: u32 = 0x4A;
+    pub const TEX_OFFSET_V: u32 = 0x4B;
+    pub const OFFSET_X: u32 = 0x4C;
+    pub const OFFSET_Y: u32 = 0x4D;
+    pub const SHADE_MODE: u32 = 0x50;
+    pub const MATERIAL_UPDATE: u32 = 0x53;
+    pub const AMBIENT_COLOR: u32 = 0x55;
+    pub const AMBIENT_ALPHA: u32 = 0x58;
+    pub const CULL: u32 = 0x9B;
+    pub const FBP: u32 = 0x9C;
+    pub const FBW: u32 = 0x9D;
+    pub const ZBP: u32 = 0x9E;
+    pub const ZBW: u32 = 0x9F;
+    pub const TEX_ADDR0: u32 = 0xA0;
+    pub const TEX_BUFW0: u32 = 0xA8;
+    pub const CLUT_ADDR: u32 = 0xB0;
+    pub const CLUT_ADDR_HI: u32 = 0xB1;
+    pub const TRX_SRC: u32 = 0xB2;
+    pub const TRX_SRC_W: u32 = 0xB3;
+    pub const TRX_DST: u32 = 0xB4;
+    pub const TRX_DST_W: u32 = 0xB5;
+    pub const TEX_SIZE0: u32 = 0xB8;
+    pub const TEX_MAP_MODE: u32 = 0xC0;
+    pub const TEX_MODE: u32 = 0xC2;
+    pub const TEX_FORMAT: u32 = 0xC3;
+    pub const CLUT_LOAD: u32 = 0xC4;
+    pub const CLUT_FORMAT: u32 = 0xC5;
+    pub const TEX_FILTER: u32 = 0xC6;
+    pub const TEX_WRAP: u32 = 0xC7;
+    pub const TEX_FUNC: u32 = 0xC9;
+    pub const TEX_ENV_COLOR: u32 = 0xCA;
+    pub const FB_FORMAT: u32 = 0xD2;
+    pub const CLEAR_MODE: u32 = 0xD3;
+    pub const SCISSOR1: u32 = 0xD4;
+    pub const SCISSOR2: u32 = 0xD5;
+    pub const MIN_Z: u32 = 0xD6;
+    pub const MAX_Z: u32 = 0xD7;
+    pub const COLOR_TEST: u32 = 0xD8;
+    pub const COLOR_REF: u32 = 0xD9;
+    pub const COLOR_TESTMASK: u32 = 0xDA;
+    pub const ALPHA_TEST: u32 = 0xDB;
+    pub const STENCIL_TEST: u32 = 0xDC;
+    pub const STENCIL_OP: u32 = 0xDD;
+    pub const Z_TEST: u32 = 0xDE;
+    pub const BLEND_MODE: u32 = 0xDF;
+    pub const BLEND_FIXA: u32 = 0xE0;
+    pub const BLEND_FIXB: u32 = 0xE1;
+    pub const Z_MASK: u32 = 0xE7;
+    pub const MASK_COLOR: u32 = 0xE8;
+    pub const MASK_ALPHA: u32 = 0xE9;
+    pub const TRX_START: u32 = 0xEA;
+    pub const TRX_SRC_POS: u32 = 0xEB;
+    pub const TRX_DST_POS: u32 = 0xEC;
+    pub const TRX_SIZE: u32 = 0xEE;
+}
+
+/// Why [`Ge::run`] stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// The PC reached the stall address; more of the list is still to come.
+    Stall,
+    /// FINISH then END: the list is done; the FINISH argument (low 16 bits) for the callback.
+    Finish(u32),
+    /// SIGNAL then END: raise the signal callback with the id, then continue.
+    Signal(u32),
+    /// END with nothing before it, or a runaway list (a step limit, logged).
+    End,
+}
+
+#[derive(Clone)]
+pub struct Ge {
+    /// The last argument of every command.
+    pub regs: [u32; 256],
+    pub world: [f32; 12],
+    pub view: [f32; 12],
+    pub proj: [f32; 16],
+    pub tgen: [f32; 12],
+    pub bones: [[f32; 12]; 8],
+    world_i: usize,
+    view_i: usize,
+    proj_i: usize,
+    tgen_i: usize,
+    bone_i: usize,
+    /// The vertex and index addresses (advanced by each PRIM).
+    pub vaddr: u32,
+    pub iaddr: u32,
+    /// The address offset that JUMP/CALL/VADDR add (OFFSET_ADDR, ORIGIN).
+    pub offset: u32,
+    /// CALL return addresses (with the offset they saved).
+    stack: Vec<(u32, u32)>,
+    /// The loaded CLUT (up to 1 KB), as CLUT_LOAD copied it.
+    pub clut: [u8; 1024],
+    /// The vertex buffer PRIM reuses.
+    verts: Vec<vertex::ClipV>,
+    /// Counters for --stats: commands, primitives, pixels written.
+    pub commands: u64,
+    pub prims: u64,
+    pub pixels: u64,
+}
+
+impl Default for Ge {
+    fn default() -> Ge {
+        let mut ge = Ge {
+            regs: [0; 256],
+            world: IDENTITY_4X3,
+            view: IDENTITY_4X3,
+            proj: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+            tgen: IDENTITY_4X3,
+            bones: [IDENTITY_4X3; 8],
+            world_i: 0,
+            view_i: 0,
+            proj_i: 0,
+            tgen_i: 0,
+            bone_i: 0,
+            vaddr: 0,
+            iaddr: 0,
+            offset: 0,
+            stack: Vec::new(),
+            clut: [0; 1024],
+            verts: Vec::new(),
+            commands: 0,
+            prims: 0,
+            pixels: 0,
+        };
+        ge.regs[cmd::TEX_SCALE_U as usize] = f24(1.0);
+        ge.regs[cmd::TEX_SCALE_V as usize] = f24(1.0);
+        ge.regs[cmd::SHADE_MODE as usize] = 1;
+        // Until a list sets them: the whole 480x272 screen, the full depth range.
+        ge.regs[cmd::SCISSOR2 as usize] = (271 << 10) | 479;
+        ge.regs[cmd::MAX_Z as usize] = 0xFFFF;
+        ge
+    }
+}
+
+const IDENTITY_4X3: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+
+/// A 24-bit GE float (the top 24 bits of an f32).
+#[inline]
+pub fn f24_to_f32(arg: u32) -> f32 {
+    f32::from_bits(arg << 8)
+}
+
+#[inline]
+fn f24(v: f32) -> u32 {
+    v.to_bits() >> 8
+}
+
+/// A list address: BASE supplies bits 27:24.
+#[inline]
+fn addr(base: u32, arg: u32) -> u32 {
+    ((base << 8) & 0x0F00_0000) | (arg & 0x00FF_FFFF)
+}
+
+/// The most commands one run may execute before it is treated as runaway.
+const MAX_STEPS: u32 = 50_000_000;
+
+impl Ge {
+    #[inline]
+    pub fn reg(&self, c: u32) -> u32 {
+        self.regs[c as usize]
+    }
+
+    #[inline]
+    pub fn regf(&self, c: u32) -> f32 {
+        f24_to_f32(self.regs[c as usize])
+    }
+
+    #[inline]
+    fn enabled(&self, c: u32) -> bool {
+        self.regs[c as usize] & 1 != 0
+    }
+
+    /// Runs a list from `pc` until END, the stall address (0 = none) or a signal. Returns where
+    /// it stopped and why.
+    pub fn run(&mut self, mem: &mut Memory, mut pc: u32, stall: u32) -> (u32, Stop) {
+        let mut prev = cmd::NOP;
+        let mut prev_arg = 0;
+        for _ in 0..MAX_STEPS {
+            if stall != 0 && (pc & 0x0FFF_FFFF) == (stall & 0x0FFF_FFFF) {
+                return (pc, Stop::Stall);
+            }
+            let word = mem.peek32(pc);
+            let (c, arg) = (word >> 24, word & 0x00FF_FFFF);
+            pc = pc.wrapping_add(4);
+            self.commands += 1;
+            match c {
+                cmd::END => match prev {
+                    cmd::FINISH => return (pc, Stop::Finish(prev_arg & 0xFFFF)),
+                    cmd::SIGNAL => return (pc, Stop::Signal(prev_arg & 0xFFFF)),
+                    _ => return (pc, Stop::End),
+                },
+                cmd::JUMP => pc = addr(self.reg(cmd::BASE), arg).wrapping_add(self.offset) & !3,
+                cmd::BJUMP => {
+                    // Jump when the last bounding box was outside (no BBOX test yet: never).
+                }
+                cmd::CALL => {
+                    self.stack.push((pc, self.offset));
+                    pc = addr(self.reg(cmd::BASE), arg).wrapping_add(self.offset) & !3;
+                }
+                cmd::RET => {
+                    if let Some((ret, off)) = self.stack.pop() {
+                        pc = ret;
+                        self.offset = off;
+                    }
+                }
+                cmd::ORIGIN => {
+                    self.offset = pc.wrapping_sub(4);
+                    self.regs[c as usize] = arg;
+                }
+                _ => self.command(mem, c, arg),
+            }
+            prev = c;
+            prev_arg = arg;
+        }
+        (pc, Stop::End)
+    }
+
+    /// Executes one state or drawing command.
+    fn command(&mut self, mem: &mut Memory, c: u32, arg: u32) {
+        self.regs[c as usize] = arg;
+        match c {
+            cmd::VADDR => self.vaddr = addr(self.reg(cmd::BASE), arg).wrapping_add(self.offset),
+            cmd::IADDR => self.iaddr = addr(self.reg(cmd::BASE), arg).wrapping_add(self.offset),
+            cmd::OFFSET_ADDR => self.offset = arg << 8,
+            cmd::PRIM => {
+                self.prims += 1;
+                self.draw(mem, (arg >> 16) & 7, arg & 0xFFFF);
+            }
+            cmd::BEZIER | cmd::SPLINE => {
+                // Curved surfaces: not drawn yet (M3).
+            }
+            cmd::WORLD_NUM => self.world_i = (arg & 0xF) as usize,
+            cmd::WORLD_DATA => {
+                if self.world_i < 12 {
+                    self.world[self.world_i] = f24_to_f32(arg);
+                    self.world_i += 1;
+                }
+            }
+            cmd::VIEW_NUM => self.view_i = (arg & 0xF) as usize,
+            cmd::VIEW_DATA => {
+                if self.view_i < 12 {
+                    self.view[self.view_i] = f24_to_f32(arg);
+                    self.view_i += 1;
+                }
+            }
+            cmd::PROJ_NUM => self.proj_i = (arg & 0xF) as usize,
+            cmd::PROJ_DATA => {
+                if self.proj_i < 16 {
+                    self.proj[self.proj_i] = f24_to_f32(arg);
+                    self.proj_i += 1;
+                }
+            }
+            cmd::TGEN_NUM => self.tgen_i = (arg & 0xF) as usize,
+            cmd::TGEN_DATA => {
+                if self.tgen_i < 12 {
+                    self.tgen[self.tgen_i] = f24_to_f32(arg);
+                    self.tgen_i += 1;
+                }
+            }
+            cmd::BONE_NUM => self.bone_i = (arg & 0x7F) as usize,
+            cmd::BONE_DATA => {
+                if self.bone_i < 96 {
+                    self.bones[self.bone_i / 12][self.bone_i % 12] = f24_to_f32(arg);
+                    self.bone_i += 1;
+                }
+            }
+            cmd::CLUT_LOAD => {
+                let src = addr(self.reg(cmd::CLUT_ADDR_HI), self.reg(cmd::CLUT_ADDR));
+                let n = ((arg & 0x3F) as usize * 32).min(self.clut.len());
+                for (i, b) in self.clut[..n].iter_mut().enumerate() {
+                    *b = mem.peek8(src + i as u32);
+                }
+            }
+            cmd::TRX_START => self.transfer(mem, arg & 1 != 0),
+            _ => {}
+        }
+    }
+
+    /// A block transfer: a rectangle of 16- or 32-bit pixels between two buffers.
+    fn transfer(&mut self, mem: &mut Memory, wide: bool) {
+        let bpp = if wide { 4 } else { 2 };
+        let src = (self.reg(cmd::TRX_SRC) & 0xFF_FFF0) | ((self.reg(cmd::TRX_SRC_W) << 8) & 0xFF00_0000);
+        let dst = (self.reg(cmd::TRX_DST) & 0xFF_FFF0) | ((self.reg(cmd::TRX_DST_W) << 8) & 0xFF00_0000);
+        let (sw, dw) = (self.reg(cmd::TRX_SRC_W) & 0x7F8, self.reg(cmd::TRX_DST_W) & 0x7F8);
+        let (sx, sy) = (self.reg(cmd::TRX_SRC_POS) & 0x3FF, (self.reg(cmd::TRX_SRC_POS) >> 10) & 0x3FF);
+        let (dx, dy) = (self.reg(cmd::TRX_DST_POS) & 0x3FF, (self.reg(cmd::TRX_DST_POS) >> 10) & 0x3FF);
+        let w = (self.reg(cmd::TRX_SIZE) & 0x3FF) + 1;
+        let h = ((self.reg(cmd::TRX_SIZE) >> 10) & 0x3FF) + 1;
+        let mut row = vec![0u8; (w * bpp) as usize];
+        for y in 0..h {
+            let s = src + ((sy + y) * sw + sx) * bpp;
+            let d = dst + ((dy + y) * dw + dx) * bpp;
+            for (i, b) in row.iter_mut().enumerate() {
+                *b = mem.peek8(s + i as u32);
+            }
+            mem.write_bytes(d, &row);
+        }
+    }
+}

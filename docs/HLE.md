@@ -20,11 +20,19 @@ name, so a test can poke a module in isolation.
 | sceKernelTerminateThread, sceKernelTerminateDeleteThread | basic |
 | sceKernelGetThreadId, sceKernelGetThreadCurrentPriority, sceKernelChangeThreadPriority | basic |
 | sceKernelRotateThreadReadyQueue, sceKernelReferThreadStatus, sceKernelGetThreadExitStatus | basic |
-| sceKernelWaitThreadEnd(CB) | basic (no callbacks yet) |
+| sceKernelWaitThreadEnd(CB) | basic |
 | sceKernelDelayThread(CB), sceKernelSleepThread(CB), sceKernelWakeupThread | basic |
 | sceKernelCreateSema, DeleteSema, SignalSema, WaitSema(CB), PollSema, ReferSemaStatus | basic |
 | sceKernelCreateLwMutex, DeleteLwMutex, LockLwMutex(CB), TryLockLwMutex, UnlockLwMutex | basic (hello) |
 | sceKernelGetSystemTimeLow, GetSystemTimeWide, GetSystemTime | done |
+| sceKernelCreateCallback, DeleteCallback, NotifyCallback, CancelCallback, GetCallbackCount, CheckCallback, ReferCallbackStatus | basic (Lumines' UMD callback) |
+
+## ThreadManForUser, second table (`kernel/sync.rs`)
+
+| Function | Status |
+|---|---|
+| sceKernelCreateEventFlag, DeleteEventFlag, SetEventFlag, ClearEventFlag | basic (Lumines) |
+| sceKernelWaitEventFlag(CB), PollEventFlag, CancelEventFlag, ReferEventFlagStatus | basic |
 
 ## SysMemUserForUser (`kernel/sysmem.rs`)
 
@@ -49,13 +57,88 @@ name, so a test can poke a module in isolation.
 
 sceKernelStdin, sceKernelStdout, sceKernelStderr: done.
 
-## sceDisplay, sceGe_user (`kernel/display.rs`)
+## sceDisplay (`kernel/display.rs`)
 
 | Function | Status |
 |---|---|
-| sceDisplaySetMode, GetMode, SetFrameBuf, GetFrameBuf | basic (hello) |
+| sceDisplaySetMode, GetMode, SetFrameBuf, GetFrameBuf | basic (hello, Lumines' double buffering) |
 | sceDisplayWaitVblankStart(CB), WaitVblank(CB), GetVcount, IsVblank | basic |
+
+## sceGe_user (`kernel/ge.rs`, the GE itself in `ge/`)
+
+| Function | Status |
+|---|---|
 | sceGeEdramGetAddr, sceGeEdramGetSize | done |
+| sceGeListEnQueue, ListEnQueueHead, ListDeQueue, ListUpdateStallAddr | basic (Lumines): lists run at once, up to their stall |
+| sceGeListSync, DrawSync | basic (never wait: lists are done when queued) |
+| sceGeSetCallback, UnsetCallback | basic: finish and signal callbacks run as interrupts |
+| sceGeGetCmd, GetMtx, SaveContext, RestoreContext | basic |
+| sceGeBreak, Continue, EdramSetAddrTranslation | stub |
+
+## sceCtrl (`kernel/ctrl.rs`)
+
+| Function | Status |
+|---|---|
+| sceCtrlSetSamplingCycle, GetSamplingCycle, SetSamplingMode, GetSamplingMode | done |
+| sceCtrlPeekBufferPositive/Negative, ReadBufferPositive/Negative | basic: a 64-sample ring filled at vblank; Read waits for the next sample |
+| sceCtrlPeekLatch, ReadLatch | basic |
+| sceCtrlSetIdleCancelThreshold, GetIdleCancelThreshold | stub |
+
+## sceUmdUser (`kernel/umd.rs`)
+
+| Function | Status |
+|---|---|
+| sceUmdCheckMedium, Activate, Deactivate, GetDriveStat, GetErrorStat, GetDiscInfo | basic (Lumines) |
+| sceUmdWaitDriveStat, WaitDriveStatWithTimer, WaitDriveStatCB, CancelWaitDriveStat | basic |
+| sceUmdRegisterUMDCallBack, UnRegisterUMDCallBack | basic: notified on Activate |
+| sceUmdReplacePermit, ReplaceProhibit | stub |
+
+## ModuleMgrForUser (`kernel/modmgr.rs`)
+
+| Function | Status |
+|---|---|
+| sceKernelLoadModule, LoadModuleByID | basic: the game's own modules load and link; Sony's system modules on the disc (sc_sascore, libatrac3plus, pspnet*, ...) and anything in flash0: are records only, their libraries HLE'd |
+| sceKernelStartModule | basic: module_start in its own thread, the caller waits |
+| sceKernelStopModule, UnloadModule, SelfStopUnloadModule, StopUnloadSelfModule | basic |
+| sceKernelGetModuleIdByAddress, GetModuleId, GetModuleIdList, QueryModuleInfo | basic |
+
+## sceAudio (`kernel/audio.rs`)
+
+| Function | Status |
+|---|---|
+| sceAudioChReserve, ChRelease, Output, OutputBlocking, OutputPanned, OutputPannedBlocking | basic: a 44.1 kHz timeline; blocking output waits for the previous buffer to end |
+| sceAudioGetChannelRestLen, GetChannelRestLength, SetChannelDataLen, ChangeChannelConfig, ChangeChannelVolume | basic |
+| sceAudioSRCChReserve, SRCChRelease, SRCOutputBlocking, Output2Reserve, Output2Release, Output2ChangeLength, Output2OutputBlocking, Output2GetRestSample | basic |
+
+The samples are kept on the timeline but not played yet: sound output comes with the frontend.
+
+## sceSasCore (`kernel/audio.rs`)
+
+| Function | Status |
+|---|---|
+| __sceSasInit, __sceSasCore, __sceSasCoreWithMix | stub: silence of the right length (the mixer is M5) |
+| __sceSasGetEndFlag | stub: every voice has ended |
+| __sceSasGetPauseFlag, GetEnvelopeHeight, GetGrain, GetOutputmode | stub |
+| __sceSasSetVoice, SetVoicePCM, SetPitch, SetVolume, SetADSR, SetADSRmode, SetSL, SetSimpleADSR, SetNoise, SetKeyOn, SetKeyOff, SetPause, SetGrain, SetOutputmode, SetTrianglarWave, SetSteepWave, RevType, RevParam, RevEVOL, RevVON | stub |
+
+## InterruptManager (`kernel/intr.rs`)
+
+| Function | Status |
+|---|---|
+| sceKernelRegisterSubIntrHandler, ReleaseSubIntrHandler, EnableSubIntr, DisableSubIntr | basic: PSP_VBLANK_INT handlers run at every vblank (Lumines) |
+
+## Kernel_Library (`kernel/misc.rs`)
+
+| Function | Status |
+|---|---|
+| sceKernelCpuSuspendIntr, CpuResumeIntr, CpuResumeIntrWithSync, IsCpuIntrEnable, IsCpuIntrSuspended | basic: the flag only (no interrupt lands inside a syscall) |
+
+## sceSuspendForUser (`kernel/misc.rs`)
+
+| Function | Status |
+|---|---|
+| sceKernelPowerLock, PowerUnlock, PowerTick | stub |
+| sceKernelVolatileMemLock, VolatileMemTryLock, VolatileMemUnlock | basic: 0x08400000, 4 MB |
 
 ## LoadExecForUser, UtilsForUser, sceUtility, scePower (`kernel/misc.rs`)
 
@@ -73,4 +156,6 @@ sceKernelStdin, sceKernelStdout, sceKernelStderr: done.
 
 - Module loader (`kernel/loader.rs`): ELF and PRX (type A relocations), imports patched to
   `jr ra; syscall`, module_start from the module's own entry table, module_start_thread_parameter.
-- Trampolines in kernel RAM at 0x08000000: a thread's return address (ends the thread with v0).
+- Trampolines in kernel RAM at 0x08000000: a thread's return address (ends the thread with v0),
+  a callback's return (0x08000008) and an interrupt handler's return (0x08000010). Interrupt
+  handlers use a 64 KB stack below 0x08020000.

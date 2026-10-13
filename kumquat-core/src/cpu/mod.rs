@@ -17,6 +17,7 @@ pub mod disasm;
 pub mod fpu;
 #[cfg(test)]
 mod tests;
+pub mod vfpu;
 
 use crate::mem::Memory;
 use cop0::Cop0;
@@ -92,6 +93,8 @@ pub struct Cpu {
     pub next_pc: u32,
     /// The FPU: 32 single-precision registers (as bits) and FCR31.
     pub fpu: fpu::Fpu,
+    /// The VFPU (COP2).
+    pub vfpu: vfpu::Vfpu,
     /// The LL/SC link bit.
     pub ll: bool,
     pub cop0: Cop0,
@@ -101,7 +104,18 @@ pub struct Cpu {
 
 impl Default for Cpu {
     fn default() -> Cpu {
-        Cpu { r: [0; 32], hi: 0, lo: 0, pc: 0, next_pc: 4, fpu: fpu::Fpu::default(), ll: false, cop0: Cop0::default(), retired: 0 }
+        Cpu {
+            r: [0; 32],
+            hi: 0,
+            lo: 0,
+            pc: 0,
+            next_pc: 4,
+            fpu: fpu::Fpu::default(),
+            vfpu: vfpu::Vfpu::default(),
+            ll: false,
+            cop0: Cop0::default(),
+            retired: 0,
+        }
     }
 }
 
@@ -361,10 +375,10 @@ impl Cpu {
                 }
                 mem.write32(a, self.fpu.f[rt]);
             }
-            // The VFPU (COP2 and its load/store/op spaces): M4.
-            0x12 | 0x18 | 0x19 | 0x1B | 0x32 | 0x34 | 0x35 | 0x36 | 0x37 | 0x3A | 0x3C | 0x3D | 0x3E | 0x3F => {
-                return Err((Exc::CpU(2), pc));
-            }
+            // The VFPU (vfpu.rs): COP2, its loads and stores, and its operate spaces.
+            0x12 => self.cop2(op, rt, pc, btarget)?,
+            0x32 | 0x35 | 0x36 | 0x3A | 0x3D | 0x3E => self.vfpu_mem(mem, op, s)?,
+            0x18 | 0x19 | 0x1B | 0x34 | 0x37 | 0x3C | 0x3F => self.vfpu_op(op, pc)?,
             _ => return Err((Exc::Ri, pc)),
         }
         Ok(Flow::Next)

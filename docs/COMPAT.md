@@ -19,7 +19,7 @@ None used yet (docs/CLEAN-ROOM.md "Test suites").
 
 | Title | Boot executable | Result |
 |---|---|---|
-| Lumines (ULUS10002) | plain BOOT.BIN (PRX, 796208 bytes) | not booted yet (M2) |
+| Lumines (ULUS10002) | plain BOOT.BIN (PRX, 796208 bytes) | boots: the Ubisoft logo by frame 300, the log-in (name entry) screen by frame 900; no missing NIDs, no faults; silent (SAS is M5) |
 | Patapon (UCUS98711) | plain BOOT.BIN (static ELF, 2380452 bytes) | not booted yet |
 | Daxter (UCUS98618) | **encrypted only**: BOOT.BIN is 4949041 zero bytes, EBOOT.BIN `~PSP` | found 2026-10-13; cannot boot |
 | Tekken: Dark Resurrection (ULUS10139) | **encrypted only**: BOOT.BIN is 4835824 zero bytes, EBOOT.BIN `~PSP` | found 2026-10-13; cannot boot |
@@ -30,7 +30,8 @@ All six are CHDs (KUMQUAT_ROMS MANIFEST). `kumquat-test <image> --boot-info` giv
 line per image.
 
 Encrypted-only titles (an `~PSP` EBOOT.BIN and no plain BOOT.BIN) are listed here and reported
-as found; Kumquat never decrypts.
+as found. A clean-room decrypter for them was approved (2026-10-13, feature
+`prx-decrypt`, "Decryption" below once it lands); until then they cannot boot.
 
 ## CPU
 
@@ -46,6 +47,33 @@ exclusions until a hardware recording settles them):
   tested.
 - The caches are not emulated (CACHE is a no-op; the kernel's cache calls only return).
 
+VFPU (cpu/vfpu.rs), not confirmed on hardware:
+- vsin, vcos, vasin, vexp2, vlog2 and their variants are computed in f64 with Kumquat's own
+  series and rounded to f32 (exact to about 1 ulp, deterministic on every host); the VFPU's own
+  approximations are not documented. vrcp, vrsq, vsqrt and vdiv are IEEE.
+- vdot, vhdp, vfad, vmmul and vtfm sum in f32, left to right; the hardware's internal precision
+  is not documented.
+- Denormals are IEEE (no flush to zero).
+- vf2in/vf2iz/vf2iu/vf2id: NaN gives 0x7FFFFFFF; out-of-range values saturate.
+- The random number generator (vrnds, vrndi, vrndf1/2) is an xorshift seeded by vrnds; the
+  hardware generator is not documented.
+- lv.q/sv.q need only 4-byte alignment (a 16-byte misalignment does not fault).
+- A prefix lane that swizzles past a vector's size reads the register's next lane round the
+  column (or row).
+- vlgb, vsbz and vwbn fault as unimplemented (no title has used them yet).
+
+## GE (ge/)
+
+- Lists run to completion (or to their stall address) inside the call that queues or un-stalls
+  them, and take no emulated time; sceGeListSync and sceGeDrawSync never wait.
+- Without the stencil test the framebuffer's alpha (stencil) bits are left unchanged; only clear
+  mode and stencil operations write them.
+- Pixels are sampled at integer coordinates with a top-left rule (a quad on integer corners
+  covers [x0, x1) x [y0, y1), like a sprite).
+- Not yet (M3): lighting, fog, dithering, logic ops, face culling, mipmaps (level 0 only),
+  Bezier and spline surfaces, the bounding-box test (BJUMP never jumps), texture projection from
+  normals and environment mapping. The DXT block layout (colour part first) is unconfirmed.
+
 ## Kernel
 
 - sceKernelDevkitVersion reports 6.60 (0x06060010), so no title finds the system too old.
@@ -58,3 +86,7 @@ exclusions until a hardware recording settles them):
 - Type B PRX relocations (PT 0x700000A1) are not implemented yet: such a module fails to load with
   a named error.
 - sceIoDevctl / sceIoIoctl return 0 for every command until a title needs one.
+- Sub-interrupt handlers (only PSP_VBLANK_INT is raised) run at vblank on a kernel interrupt stack
+  with the interrupted code's gp; GE finish and signal callbacks run the same way. No thread
+  switch happens until the last handler returns.
+- sceKernelVolatileMemLock always succeeds (0x08400000, 4 MB).

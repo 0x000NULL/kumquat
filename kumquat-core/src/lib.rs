@@ -7,6 +7,7 @@
 
 pub mod cpu;
 pub mod elf;
+pub mod ge;
 pub mod image;
 pub mod kernel;
 pub mod mem;
@@ -145,7 +146,7 @@ impl Psp {
                 self.kernel.events(&mut self.cpu, &mut self.mem);
                 continue;
             }
-            if self.kernel.threads.current.is_none() {
+            if self.kernel.threads.current.is_none() && !self.kernel.intr.active {
                 // Every thread waits: idle until the next event.
                 self.kernel.now = next;
                 continue;

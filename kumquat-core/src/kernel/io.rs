@@ -562,32 +562,6 @@ pub fn format(fmt: &str, args: &[u32], mem: &Memory) -> String {
     out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn paths() {
-        assert_eq!(normalize("/PSP_GAME//SYSDIR/./../USRDIR/"), "/PSP_GAME/USRDIR");
-        let io = Io { cwd: "disc0:/PSP_GAME/USRDIR".into(), ..Default::default() };
-        assert!(matches!(io.resolve("data/a.bin"), Some(Dev::Umd(p)) if p == "/PSP_GAME/USRDIR/data/a.bin"));
-        assert!(matches!(io.resolve("/x"), Some(Dev::Umd(p)) if p == "/x"));
-        assert!(matches!(io.resolve("ms0:/PSP/SAVEDATA"), Some(Dev::Ms(p)) if p == "/PSP/SAVEDATA"));
-        assert!(matches!(io.resolve("umd0:"), Some(Dev::Umd(p)) if p == "/"));
-        assert!(io.resolve("flash0:/kd/loadcore.prx").is_none());
-    }
-
-    #[test]
-    fn printf() {
-        let mut mem = Memory::new();
-        mem.write_cstr(0x0880_0000, "kumquat", 16);
-        assert_eq!(
-            format("%d|%5d|%-4x|%04X|%s|%.3s|%c%%", &[(-5i32) as u32, 42, 0xab, 0xbe, 0x0880_0000, 0x0880_0000, b'!' as u32], &mem),
-            "-5|   42|ab  |00BE|kumquat|kum|!%"
-        );
-    }
-}
-
 /// The whole of the file at `path` (UMD or memory stick), for the module loader.
 pub fn read_whole(c: &mut Ctx, path: &str) -> Option<Vec<u8>> {
     match c.k.io.resolve(path)? {
@@ -613,5 +587,31 @@ pub fn read_fd_rest(c: &mut Ctx, fd: u32) -> Option<(String, Vec<u8>)> {
             Some((path.to_string_lossy().into_owned(), v))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths() {
+        assert_eq!(normalize("/PSP_GAME//SYSDIR/./../USRDIR/"), "/PSP_GAME/USRDIR");
+        let io = Io { cwd: "disc0:/PSP_GAME/USRDIR".into(), ..Default::default() };
+        assert!(matches!(io.resolve("data/a.bin"), Some(Dev::Umd(p)) if p == "/PSP_GAME/USRDIR/data/a.bin"));
+        assert!(matches!(io.resolve("/x"), Some(Dev::Umd(p)) if p == "/x"));
+        assert!(matches!(io.resolve("ms0:/PSP/SAVEDATA"), Some(Dev::Ms(p)) if p == "/PSP/SAVEDATA"));
+        assert!(matches!(io.resolve("umd0:"), Some(Dev::Umd(p)) if p == "/"));
+        assert!(io.resolve("flash0:/kd/loadcore.prx").is_none());
+    }
+
+    #[test]
+    fn printf() {
+        let mut mem = Memory::new();
+        mem.write_cstr(0x0880_0000, "kumquat", 16);
+        assert_eq!(
+            format("%d|%5d|%-4x|%04X|%s|%.3s|%c%%", &[(-5i32) as u32, 42, 0xab, 0xbe, 0x0880_0000, 0x0880_0000, b'!' as u32], &mem),
+            "-5|   42|ab  |00BE|kumquat|kum|!%"
+        );
     }
 }

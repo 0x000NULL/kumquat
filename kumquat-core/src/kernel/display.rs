@@ -8,7 +8,7 @@ use super::errors::*;
 use super::thread::{Wait, wait_until};
 use super::{Ctx, Library};
 use crate::func;
-use crate::mem::{Memory, VRAM_BASE, VRAM_SIZE};
+use crate::mem::Memory;
 
 pub const WIDTH: usize = 480;
 pub const HEIGHT: usize = 272;
@@ -93,8 +93,6 @@ pub static DISPLAY: Library = Library {
     ],
 };
 
-pub static GE: Library = Library { name: "sceGe_user", funcs: &[func!(sceGeEdramGetAddr, 0), func!(sceGeEdramGetSize, 0)] };
-
 fn sceDisplaySetMode(c: &mut Ctx) {
     let (mode, w, h) = (c.arg(0), c.arg(1), c.arg(2));
     if mode != 0 || w == 0 || h == 0 || w > 480 || h > 272 {
@@ -174,12 +172,4 @@ fn sceDisplayGetVcount(c: &mut Ctx) {
 
 fn sceDisplayIsVblank(c: &mut Ctx) {
     c.ret(0);
-}
-
-fn sceGeEdramGetAddr(c: &mut Ctx) {
-    c.ret(VRAM_BASE);
-}
-
-fn sceGeEdramGetSize(c: &mut Ctx) {
-    c.ret(VRAM_SIZE);
 }

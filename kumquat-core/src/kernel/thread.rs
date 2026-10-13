@@ -8,7 +8,7 @@
 
 use super::errors::*;
 use super::{Ctx, Library, THREAD_RETURN_ADDR};
-use crate::cpu::{Cpu, fpu::Fpu, reg};
+use crate::cpu::{Cpu, fpu::Fpu, reg, vfpu::Vfpu};
 use crate::func;
 use crate::kernel::sysmem::Place;
 use crate::mem::Memory;
@@ -59,6 +59,14 @@ pub enum Wait {
     Audio,
     /// sceCtrlReadBuffer: the next sample.
     Ctrl,
+    /// sceKernelWaitEventFlag: until the pattern matches `want` under `mode`; `*out` then gets
+    /// the pattern.
+    EventFlag {
+        uid: u32,
+        want: u32,
+        mode: u32,
+        out: u32,
+    },
     /// sceKernelStartModule: until the module_start thread ends; then `*status` gets its result
     /// and the caller gets the module's uid.
     ModuleStart {
@@ -76,6 +84,7 @@ impl Wait {
             Wait::Sleep => 1,
             Wait::Delay => 2,
             Wait::Sema { .. } => 3,
+            Wait::EventFlag { .. } => 4,
             Wait::ThreadEnd(_) => 9,
             Wait::LwMutex { .. } => 13,
             Wait::Vblank | Wait::Ctrl => 20,
@@ -95,6 +104,7 @@ pub struct ThreadCtx {
     pub pc: u32,
     pub next_pc: u32,
     pub fpu: Fpu,
+    pub vfpu: Vfpu,
 }
 
 impl ThreadCtx {
@@ -105,6 +115,7 @@ impl ThreadCtx {
         self.pc = cpu.pc;
         self.next_pc = cpu.next_pc;
         self.fpu = cpu.fpu.clone();
+        self.vfpu = cpu.vfpu.clone();
     }
 
     pub fn load(&self, cpu: &mut Cpu) {
@@ -114,6 +125,7 @@ impl ThreadCtx {
         cpu.pc = self.pc;
         cpu.next_pc = self.next_pc;
         cpu.fpu = self.fpu.clone();
+        cpu.vfpu = self.vfpu.clone();
     }
 }
 
@@ -261,6 +273,7 @@ pub enum Object {
     Sema(Sema),
     LwMutex(LwMutex),
     Callback(Callback),
+    EventFlag(super::sync::EventFlag),
 }
 
 #[derive(Clone, Debug)]
@@ -769,7 +782,7 @@ fn sceKernelGetThreadExitStatus(c: &mut Ctx) {
 }
 
 /// [`wait`] or [`wait_cb`].
-fn wait_maybe_cb(c: &mut Ctx, cb: bool, w: Wait, timeout_ptr: u32) {
+pub fn wait_maybe_cb(c: &mut Ctx, cb: bool, w: Wait, timeout_ptr: u32) {
     if cb { wait_cb(c, w, timeout_ptr) } else { wait(c, w, timeout_ptr) }
 }
 

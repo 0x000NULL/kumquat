@@ -96,6 +96,31 @@ impl Memory {
         self.slice(addr).is_some_and(|s| s.len() >= len as usize)
     }
 
+    /// Reads without side effects (unmapped addresses read 0, uncounted): for the GE, which
+    /// only ever reads memory.
+    #[inline(always)]
+    pub fn peek32(&self, addr: u32) -> u32 {
+        match region(addr) {
+            Region::Ram(o) if o + 4 <= self.ram.len() => u32::from_le_bytes(self.ram[o..o + 4].try_into().unwrap()),
+            Region::Vram(o) if o + 4 <= self.vram.len() => u32::from_le_bytes(self.vram[o..o + 4].try_into().unwrap()),
+            Region::Scratch(o) if o + 4 <= self.scratch.len() => u32::from_le_bytes(self.scratch[o..o + 4].try_into().unwrap()),
+            _ => 0,
+        }
+    }
+
+    #[inline(always)]
+    pub fn peek16(&self, addr: u32) -> u16 {
+        match self.slice(addr) {
+            Some(s) if s.len() >= 2 => u16::from_le_bytes([s[0], s[1]]),
+            _ => 0,
+        }
+    }
+
+    #[inline(always)]
+    pub fn peek8(&self, addr: u32) -> u8 {
+        self.slice(addr).map_or(0, |s| s[0])
+    }
+
     #[inline(always)]
     pub fn read32(&mut self, addr: u32) -> u32 {
         match region(addr) {

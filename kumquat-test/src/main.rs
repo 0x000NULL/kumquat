@@ -41,6 +41,9 @@ struct Args {
     /// Print speed: instructions retired, host time, emulated MIPS, frames per host second.
     #[arg(long)]
     stats: bool,
+    /// After the run, print memory as words: --peek 09eb2340:64 (hex address, byte count).
+    #[arg(long)]
+    peek: Vec<String>,
 }
 
 /// What a boot executable is: missing, empty, encrypted (~PSP), an ELF/PRX, or other.
@@ -124,6 +127,15 @@ fn run(a: &Args) -> anyhow::Result<bool> {
         kumquat_test::write_png(&psp, p)?;
     }
     println!("frames={} hash={:016x}", psp.kernel.vblanks, kumquat_test::frame_hash(&psp));
+    for p in &a.peek {
+        let (addr, len) = p.split_once(':').unwrap_or((p, "64"));
+        let addr = u32::from_str_radix(addr.trim_start_matches("0x"), 16)?;
+        let len: u32 = len.parse()?;
+        for row in (0..len).step_by(16) {
+            let words: Vec<String> = (row..(row + 16).min(len)).step_by(4).map(|o| format!("{:08x}", psp.mem.read32(addr + o))).collect();
+            println!("{:08x}: {}", addr + row, words.join(" "));
+        }
+    }
     for (name, n) in &psp.kernel.missing {
         println!("missing {name} x{n}");
     }

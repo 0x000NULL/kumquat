@@ -231,6 +231,7 @@ pub const ERRNO_DIRECTORY_IS_NOT_EMPTY: u32 = 0x8001005A;
 // Generic argument errors (uofw errors.h, as above).
 pub const NOT_SUPPORTED: u32 = 0x80000004;
 pub const INVALID_ID: u32 = 0x80000100;
+pub const INVALID_INDEX: u32 = 0x80000102;
 pub const INVALID_POINTER: u32 = 0x80000103;
 pub const INVALID_SIZE: u32 = 0x80000104;
 pub const INVALID_MODE: u32 = 0x80000107;

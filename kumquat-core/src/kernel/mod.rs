@@ -18,11 +18,14 @@ pub mod audio;
 pub mod ctrl;
 pub mod display;
 pub mod errors;
+pub mod ge;
+pub mod intr;
 pub mod io;
 pub mod loader;
 pub mod misc;
 pub mod modmgr;
 pub mod nid;
+pub mod sync;
 pub mod sysmem;
 pub mod thread;
 pub mod umd;
@@ -39,11 +42,16 @@ pub const INTERNAL_BASE: u32 = 0xF_0000;
 pub const SYS_THREAD_RETURN: u32 = INTERNAL_BASE;
 /// A callback returned.
 pub const SYS_CALLBACK_RETURN: u32 = INTERNAL_BASE + 1;
+/// An interrupt handler returned.
+pub const SYS_INTR_RETURN: u32 = INTERNAL_BASE + 2;
 
 /// The kernel's own code page in kernel RAM: trampolines user code returns into (8 bytes each).
 pub const TRAMPOLINES: u32 = 0x0800_0000;
 pub const THREAD_RETURN_ADDR: u32 = TRAMPOLINES;
 pub const CALLBACK_RETURN_ADDR: u32 = TRAMPOLINES + 8;
+pub const INTR_RETURN_ADDR: u32 = TRAMPOLINES + 16;
+/// The interrupt handlers' stack, 64 KB of kernel RAM below this.
+pub const INTR_STACK_TOP: u32 = 0x0802_0000;
 
 /// One HLE function: its SDK name (its NID is computed from it), how many arguments a trace
 /// prints, and the Rust that runs it.
@@ -69,11 +77,14 @@ macro_rules! func {
 
 static LIBRARIES: &[&Library] = &[
     &thread::THREADMAN,
+    &sync::THREADMAN_SYNC,
+    &intr::INTR,
+    &misc::SUSPEND,
     &sysmem::SYSMEM,
     &io::IOFILEMGR,
     &io::STDIO,
     &display::DISPLAY,
-    &display::GE,
+    &ge::GE,
     &misc::LOADEXEC,
     &misc::UTILS,
     &misc::UTILITY,
@@ -188,6 +199,12 @@ pub struct Kernel {
     /// sceKernelCpuSuspendIntr's flag (no guest interrupts run, so it is only bookkeeping).
     pub intr_enabled: bool,
     pub audio: audio::Audio,
+    /// Sub-interrupt handlers the game registered, by (interrupt, sub-interrupt).
+    pub subintr: BTreeMap<(u32, u32), intr::SubIntr>,
+    pub intr: intr::IntrState,
+    /// The graphics engine and its display-list queue.
+    pub ge: crate::ge::Ge,
+    pub gq: ge::GeQueue,
 }
 
 /// A vblank every 1/59.94 s.
@@ -236,6 +253,10 @@ impl Kernel {
             umd_stat: umd::STAT_PRESENT | umd::STAT_INITED,
             umd_callback: None,
             intr_enabled: true,
+            subintr: BTreeMap::new(),
+            intr: Default::default(),
+            ge: Default::default(),
+            gq: Default::default(),
             audio: audio::Audio::default(),
         };
         k.set_cpu_clock(222);
@@ -267,6 +288,8 @@ impl Kernel {
         mem.write32(THREAD_RETURN_ADDR + 4, 0);
         mem.write32(CALLBACK_RETURN_ADDR, syscall(SYS_CALLBACK_RETURN));
         mem.write32(CALLBACK_RETURN_ADDR + 4, 0);
+        mem.write32(INTR_RETURN_ADDR, syscall(SYS_INTR_RETURN));
+        mem.write32(INTR_RETURN_ADDR + 4, 0);
     }
 
     /// Links an import: returns its syscall code.
@@ -324,7 +347,8 @@ impl Kernel {
                 }
             }
         }
-        if self.resched {
+        // No thread switch inside an interrupt handler: the flag waits for its return.
+        if self.resched && !self.intr.active {
             self.resched = false;
             self.reschedule(cpu);
         }
@@ -337,6 +361,7 @@ impl Kernel {
                 thread::exit_current(&mut Ctx { cpu, mem, k: self }, status, false);
             }
             SYS_CALLBACK_RETURN => thread::callback_return(&mut Ctx { cpu, mem, k: self }),
+            SYS_INTR_RETURN => intr::intr_return(&mut Ctx { cpu, mem, k: self }),
             _ => self.exit = Some(Exit::Kernel(format!("unknown kernel trampoline {code:#x}"))),
         }
     }
@@ -390,10 +415,15 @@ impl Kernel {
             self.display.vblank(mem);
             self.threads.wake_vblank();
             ctrl::sample(&mut Ctx { cpu, mem, k: self });
+            intr::vblank(&mut Ctx { cpu, mem, k: self });
             vblank = true;
         }
         self.threads.wake_timeouts(self.now, mem);
-        self.reschedule(cpu);
+        if !self.intr.active {
+            self.reschedule(cpu);
+        } else {
+            self.resched = true;
+        }
         vblank
     }
 }

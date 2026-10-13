@@ -262,3 +262,51 @@ fn sceKernelIsCpuIntrEnable(c: &mut Ctx) {
 fn sceKernelIsCpuIntrSuspended(c: &mut Ctx) {
     c.ret((c.arg(0) == 0) as u32);
 }
+
+/// sceSuspendForUser: power locks (nothing suspends) and the volatile memory, the 4 MB at
+/// 0x08400000 that the system lends to the game.
+pub static SUSPEND: Library = Library {
+    name: "sceSuspendForUser",
+    funcs: &[
+        func!(sceKernelPowerLock, 1),
+        func!(sceKernelPowerUnlock, 1),
+        func!(sceKernelPowerTick, 1),
+        func!(sceKernelVolatileMemLock, 3),
+        func!(sceKernelVolatileMemTryLock, 3),
+        func!(sceKernelVolatileMemUnlock, 1),
+    ],
+};
+
+const VOLATILE_BASE: u32 = 0x0840_0000;
+const VOLATILE_SIZE: u32 = 0x0040_0000;
+
+fn sceKernelPowerLock(c: &mut Ctx) {
+    c.ret(0);
+}
+
+fn sceKernelPowerUnlock(c: &mut Ctx) {
+    c.ret(0);
+}
+
+fn sceKernelPowerTick(c: &mut Ctx) {
+    c.ret(0);
+}
+
+fn sceKernelVolatileMemLock(c: &mut Ctx) {
+    let (ptr, size) = (c.arg(1), c.arg(2));
+    if ptr != 0 {
+        c.mem.write32(ptr, VOLATILE_BASE);
+    }
+    if size != 0 {
+        c.mem.write32(size, VOLATILE_SIZE);
+    }
+    c.ret(0);
+}
+
+fn sceKernelVolatileMemTryLock(c: &mut Ctx) {
+    sceKernelVolatileMemLock(c)
+}
+
+fn sceKernelVolatileMemUnlock(c: &mut Ctx) {
+    c.ret(0);
+}
