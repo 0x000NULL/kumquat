@@ -1,0 +1,549 @@
+//! sceMpeg (pspmpeg.h): the PSMF movie player's library, without decoding. AVC is black and
+//! Atrac3+ silent until the M5 codec decision; everything around the decoders is
+//! real, so a game plays its movie for its true length and moves on:
+//!
+//! - the ring buffer fills through the game's own read callback (sceMpegRingbufferPut runs it
+//!   with thread::call_guest), 2048-byte packets, each an MPEG-2 program-stream pack;
+//! - the packs' PES packets (ISO/IEC 13818-1) give each stream's payload and PTSs: video (0xE0)
+//!   splits into access units at H.264 access unit delimiters (ITU-T H.264 Annex B, NAL type 9;
+//!   parsed, never decoded), Atrac (private stream 0xBD) into 2048-sample AUs on a clock that
+//!   starts at its first PTS;
+//! - decoding writes a black frame (or silence) and succeeds.
+//!
+//! Sizes Kumquat reports for its own work areas (MEM_SIZE, the ES sizes) are its own choice:
+//! the game only allocates them. Error numbers are from uofw's `include/video/lib_mpeg.h`
+//! (documentation only, CLEAN-ROOM).
+#![allow(non_snake_case)]
+
+use std::collections::BTreeMap;
+
+use super::thread::{Then, call_guest};
+use super::{Ctx, Library};
+use crate::func;
+
+const NOT_COMPLETED: u32 = 0x8061_8001;
+const INVALID_VALUE: u32 = 0x8061_01FE;
+const OUT_OF_MEMORY: u32 = 0x8061_0022;
+
+const PACKET: u32 = 2048;
+/// The work area sceMpegCreate takes (sceMpegQueryMemSize).
+const MEM_SIZE: u32 = 0x10000;
+/// An Atrac3+ access unit's ES buffer, and its decoded output (2048 stereo 16-bit samples).
+const ATRAC_ES_SIZE: u32 = 2048;
+const ATRAC_OUT_SIZE: u32 = 8192;
+
+const VIDEO_ID: u8 = 0xE0;
+const ATRAC_ID: u8 = 0xBD;
+
+#[derive(Clone, Debug, Default)]
+pub struct Ring {
+    pub packets: u32,
+    pub data: u32,
+    pub callback: u32,
+    pub param: u32,
+    /// Packets put since construction; packet n lives at slot n % packets.
+    pub written: u64,
+    /// Each stream's next packet to read.
+    pub video_read: u64,
+    pub atrac_read: u64,
+    /// The video cursor's byte within its pack's video payload.
+    pub v_off: u32,
+    /// The last video AU's PTS, and the pack whose PTS an AU last took.
+    pub v_last_pts: Option<u64>,
+    pub v_pts_pack: Option<u64>,
+    /// The audio clock: the first Atrac PTS and the samples handed out since.
+    pub a_base: Option<u64>,
+    pub a_samples: u64,
+    /// The read callback came up short: the stream has ended.
+    pub eof: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Handle {
+    pub ring: u32,
+    pub video: bool,
+    pub atrac: bool,
+    pub pixel_format: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Mpeg {
+    pub rings: BTreeMap<u32, Ring>,
+    pub handles: BTreeMap<u32, Handle>,
+    pub next_token: u32,
+}
+
+impl Ring {
+    /// The oldest packet a registered stream still needs.
+    fn consumed(&self, h: Option<&Handle>) -> u64 {
+        match h {
+            Some(h) if h.video && h.atrac => self.video_read.min(self.atrac_read),
+            Some(h) if h.atrac => self.atrac_read,
+            _ => self.video_read,
+        }
+    }
+}
+
+pub static MPEG: Library = Library {
+    name: "sceMpeg",
+    funcs: &[
+        func!(sceMpegInit, 0),
+        func!(sceMpegFinish, 0),
+        func!(sceMpegQueryMemSize, 1),
+        func!(sceMpegRingbufferQueryMemSize, 1),
+        func!(sceMpegRingbufferConstruct, 6),
+        func!(sceMpegRingbufferDestruct, 1),
+        func!(sceMpegRingbufferAvailableSize, 1),
+        func!(sceMpegRingbufferPut, 3),
+        func!(sceMpegCreate, 7),
+        func!(sceMpegDelete, 1),
+        func!(sceMpegQueryStreamOffset, 3),
+        func!(sceMpegQueryStreamSize, 2),
+        func!(sceMpegRegistStream, 3),
+        func!(sceMpegUnRegistStream, 2),
+        func!(sceMpegFlushAllStream, 1),
+        func!(sceMpegFlushStream, 2),
+        func!(sceMpegMallocAvcEsBuf, 1),
+        func!(sceMpegFreeAvcEsBuf, 2),
+        func!(sceMpegQueryAtracEsSize, 3),
+        func!(sceMpegInitAu, 3),
+        func!(sceMpegGetAvcAu, 4),
+        func!(sceMpegGetAtracAu, 4),
+        func!(sceMpegAvcDecodeMode, 2),
+        func!(sceMpegAvcDecode, 5),
+        func!(sceMpegAvcDecodeStop, 4),
+        func!(sceMpegAvcDecodeFlush, 1),
+        func!(sceMpegAtracDecode, 4),
+        func!(sceMpegChangeGetAuMode, 3),
+        func!(sceMpegChangeGetAvcAuMode, 3),
+    ],
+};
+
+fn be32(c: &mut Ctx, a: u32) -> u32 {
+    c.mem.read32(a).swap_bytes()
+}
+
+/// The handle a call's SceMpeg* argument points at.
+fn handle(c: &mut Ctx, p: u32) -> u32 {
+    c.mem.read32(p)
+}
+
+fn ring_of(c: &mut Ctx, mpeg: u32) -> Option<u32> {
+    c.k.mpeg.handles.get(&mpeg).map(|h| h.ring)
+}
+
+fn sceMpegInit(c: &mut Ctx) {
+    c.ret(0);
+}
+
+fn sceMpegFinish(c: &mut Ctx) {
+    c.ret(0);
+}
+
+fn sceMpegQueryMemSize(c: &mut Ctx) {
+    c.ret(MEM_SIZE);
+}
+
+fn sceMpegRingbufferQueryMemSize(c: &mut Ctx) {
+    let n = c.arg(0);
+    c.ret(n.saturating_mul(PACKET));
+}
+
+/// SceMpegRingbuffer (pspmpeg.h): iPackets, four unknown words, pData, Callback, pCBparam,
+/// two unknown words, pSceMpeg.
+fn sceMpegRingbufferConstruct(c: &mut Ctx) {
+    let (rb, packets, data, size, callback, param) = (c.arg(0), c.arg(1), c.arg(2), c.arg(3), c.arg(4), c.arg(5));
+    if packets == 0 || size < packets.saturating_mul(PACKET) {
+        return c.ret(INVALID_VALUE);
+    }
+    c.mem.fill(rb, 0, 44);
+    c.mem.write32(rb, packets);
+    c.mem.write32(rb + 20, data);
+    c.mem.write32(rb + 24, callback);
+    c.mem.write32(rb + 28, param);
+    c.k.mpeg.rings.insert(rb, Ring { packets, data, callback, param, ..Default::default() });
+    c.ret(0);
+}
+
+fn sceMpegRingbufferDestruct(c: &mut Ctx) {
+    let rb = c.arg(0);
+    c.k.mpeg.rings.remove(&rb);
+    c.ret(0);
+}
+
+/// Free packets: the ring's size less what is written and not yet consumed.
+fn free_packets(c: &Ctx, rb: u32) -> Option<u32> {
+    let r = c.k.mpeg.rings.get(&rb)?;
+    let h = c.k.mpeg.handles.values().find(|h| h.ring == rb);
+    Some(r.packets - (r.written - r.consumed(h)) as u32)
+}
+
+fn sceMpegRingbufferAvailableSize(c: &mut Ctx) {
+    let rb = c.arg(0);
+    match free_packets(c, rb) {
+        Some(n) => c.ret(n),
+        None => c.ret(INVALID_VALUE),
+    }
+}
+
+/// Up to `num` packets (no more than are free) from the game's read callback.
+fn sceMpegRingbufferPut(c: &mut Ctx) {
+    let (rb, num) = (c.arg(0), c.arg(1) as i32);
+    let Some(free) = free_packets(c, rb) else { return c.ret(INVALID_VALUE) };
+    let want = (num.max(0) as u32).min(free);
+    put_next(c, rb, want, 0);
+}
+
+/// Reads the next contiguous run (the ring wraps) of the `want - done` packets still wanted.
+fn put_next(c: &mut Ctx, rb: u32, want: u32, done: u32) {
+    let Some(r) = c.k.mpeg.rings.get(&rb).cloned() else { return c.ret(done) };
+    if done >= want {
+        return c.ret(done);
+    }
+    let slot = (r.written % r.packets as u64) as u32;
+    let n = (want - done).min(r.packets - slot);
+    call_guest(c, r.callback, &[r.data + slot * PACKET, n, r.param], Then::MpegPut { rb, want, done });
+}
+
+/// The read callback returned `result` packets read (negative: an error, passed on).
+pub fn put_continue(c: &mut Ctx, rb: u32, want: u32, done: u32, result: u32) {
+    let got = result as i32;
+    if got < 0 {
+        return c.ret(if done > 0 { done } else { result });
+    }
+    let Some(r) = c.k.mpeg.rings.get_mut(&rb) else { return c.ret(done) };
+    let slot = (r.written % r.packets as u64) as u32;
+    let asked = (want - done).min(r.packets - slot);
+    let got = (got as u32).min(asked);
+    r.written += got as u64;
+    if got < asked {
+        // The file ran short: the stream has ended.
+        r.eof = true;
+        return c.ret(done + got);
+    }
+    put_next(c, rb, want, done + got);
+}
+
+/// sceMpegCreate(&mpeg, data, size, ring, frameWidth, ...): the handle is the work area.
+fn sceMpegCreate(c: &mut Ctx) {
+    let (p, data, size, rb) = (c.arg(0), c.arg(1), c.arg(2), c.arg(3));
+    if size < MEM_SIZE {
+        return c.ret(OUT_OF_MEMORY);
+    }
+    if !c.k.mpeg.rings.contains_key(&rb) {
+        return c.ret(INVALID_VALUE);
+    }
+    c.mem.write32(p, data);
+    c.mem.write32(rb + 40, data);
+    c.k.mpeg.handles.insert(data, Handle { ring: rb, pixel_format: 3, ..Default::default() });
+    c.ret(0);
+}
+
+fn sceMpegDelete(c: &mut Ctx) {
+    let h = handle(c, c.arg(0));
+    c.k.mpeg.handles.remove(&h);
+    c.ret(0);
+}
+
+/// The PSMF header: "PSMF", a version, then big-endian the stream's offset (+8) and size (+12).
+fn psmf_header(c: &mut Ctx, buf: u32) -> Option<(u32, u32)> {
+    if c.mem.read32(buf) != u32::from_le_bytes(*b"PSMF") {
+        return None;
+    }
+    Some((be32(c, buf + 8), be32(c, buf + 12)))
+}
+
+fn sceMpegQueryStreamOffset(c: &mut Ctx) {
+    let (buf, out) = (c.arg(1), c.arg(2));
+    if let Some(t) = c.k.trace.as_mut() {
+        let b: Vec<String> = (0..16).map(|i| format!("{:02x}", c.mem.peek8(buf + i))).collect();
+        t.push(format!("  psmf header {}", b.join(" ")));
+    }
+    match psmf_header(c, buf) {
+        Some((off, _)) => {
+            c.mem.write32(out, off);
+            c.ret(0)
+        }
+        None => {
+            c.mem.write32(out, 0);
+            c.ret(INVALID_VALUE)
+        }
+    }
+}
+
+fn sceMpegQueryStreamSize(c: &mut Ctx) {
+    let (buf, out) = (c.arg(0), c.arg(1));
+    match psmf_header(c, buf) {
+        Some((_, size)) => {
+            c.mem.write32(out, size);
+            c.ret(0)
+        }
+        None => {
+            c.mem.write32(out, 0);
+            c.ret(INVALID_VALUE)
+        }
+    }
+}
+
+/// Stream types: 0 AVC, 1 Atrac3+, 2 PCM; the result is an opaque non-zero handle.
+fn sceMpegRegistStream(c: &mut Ctx) {
+    let (h, ty) = (handle(c, c.arg(0)), c.arg(1));
+    let Some(m) = c.k.mpeg.handles.get_mut(&h) else { return c.ret(0) };
+    match ty {
+        0 => m.video = true,
+        1 => m.atrac = true,
+        _ => {}
+    }
+    c.k.mpeg.next_token += 1;
+    let token = 0x0001_0000 | (ty << 8) | (c.k.mpeg.next_token & 0xFF);
+    c.ret(token);
+}
+
+fn sceMpegUnRegistStream(c: &mut Ctx) {
+    c.ret(0);
+}
+
+/// Drops everything buffered.
+fn flush(c: &mut Ctx) {
+    let h = handle(c, c.arg(0));
+    if let Some(rb) = ring_of(c, h)
+        && let Some(r) = c.k.mpeg.rings.get_mut(&rb)
+    {
+        r.video_read = r.written;
+        r.atrac_read = r.written;
+        r.v_off = 0;
+    }
+    c.ret(0);
+}
+
+fn sceMpegFlushAllStream(c: &mut Ctx) {
+    flush(c)
+}
+
+fn sceMpegFlushStream(c: &mut Ctx) {
+    flush(c)
+}
+
+fn sceMpegMallocAvcEsBuf(c: &mut Ctx) {
+    c.k.mpeg.next_token += 1;
+    let t = 0x0002_0000 | (c.k.mpeg.next_token & 0xFFFF);
+    c.ret(t);
+}
+
+fn sceMpegFreeAvcEsBuf(c: &mut Ctx) {
+    c.ret(0);
+}
+
+fn sceMpegQueryAtracEsSize(c: &mut Ctx) {
+    let (es, out) = (c.arg(1), c.arg(2));
+    c.mem.write32(es, ATRAC_ES_SIZE);
+    c.mem.write32(out, ATRAC_OUT_SIZE);
+    c.ret(0);
+}
+
+/// SceMpegAu: PTS (MSB, LSB), DTS (MSB, LSB), ES buffer, AU size.
+fn write_au(c: &mut Ctx, au: u32, pts: Option<u64>, es: u32, size: u32) {
+    let t = pts.unwrap_or(u64::MAX);
+    let (msb, lsb) = if pts.is_some() { ((t >> 32) as u32, t as u32) } else { (u32::MAX, u32::MAX) };
+    for (i, v) in [msb, lsb, msb, lsb, es, size].into_iter().enumerate() {
+        c.mem.write32(au + 4 * i as u32, v);
+    }
+}
+
+fn sceMpegInitAu(c: &mut Ctx) {
+    let (es, au) = (c.arg(1), c.arg(2));
+    write_au(c, au, None, es, 0);
+    c.ret(0);
+}
+
+/// A pack's payload bytes for stream `id` (its PES packets' data, in order) and the first PTS
+/// one of them carries.
+fn pack_payload(c: &Ctx, p: u32, id: u8) -> (Vec<u8>, Option<u64>) {
+    let m = &c.mem;
+    let b = |o: u32| m.peek8(p + o);
+    let mut out = Vec::new();
+    let mut pts = None;
+    if (b(0), b(1), b(2), b(3)) != (0, 0, 1, 0xBA) {
+        return (out, pts);
+    }
+    // The MPEG-2 pack header: 14 bytes and the stuffing its last byte counts.
+    let mut o = 14 + (b(13) & 7) as u32;
+    while o + 9 <= PACKET {
+        if (b(o), b(o + 1), b(o + 2)) != (0, 0, 1) {
+            break;
+        }
+        let sid = b(o + 3);
+        let end = (o + 6 + (((b(o + 4) as u32) << 8) | b(o + 5) as u32)).min(PACKET);
+        if sid == id {
+            if pts.is_none() && b(o + 7) & 0x80 != 0 {
+                let q = |k: u32| b(o + 9 + k) as u64;
+                pts = Some(((q(0) >> 1) & 7) << 30 | q(1) << 22 | (q(2) >> 1) << 15 | q(3) << 7 | q(4) >> 1);
+            }
+            let data = o + 9 + b(o + 8) as u32;
+            out.extend((data..end).map(b));
+        }
+        o = end;
+    }
+    (out, pts)
+}
+
+/// The next AVC access unit: from the cursor to the next access unit delimiter (H.264 NAL
+/// type 9, after an Annex B start code) in the video payload. At the end of the stream the
+/// last AU runs to the end of the data.
+fn sceMpegGetAvcAu(c: &mut Ctx) {
+    let (h, au) = (handle(c, c.arg(0)), c.arg(2));
+    let Some(rb) = ring_of(c, h) else { return c.ret(INVALID_VALUE) };
+    let Some(r) = c.k.mpeg.rings.get(&rb).cloned() else { return c.ret(INVALID_VALUE) };
+    let addr = |n: u64| r.data + (n % r.packets as u64) as u32 * PACKET;
+    let cursor = (r.video_read, r.v_off);
+    // The last three bytes seen, with where each sits.
+    let mut win: [(u8, u64, u32); 3] = [(0xFF, 0, 0); 3];
+    let mut boundary = None;
+    let mut any = false;
+    'scan: for n in r.video_read..r.written {
+        let (bytes, _) = pack_payload(c, addr(n), VIDEO_ID);
+        let from = if n == r.video_read { r.v_off as usize } else { 0 };
+        for (i, &v) in bytes.iter().enumerate().skip(from) {
+            any = true;
+            // A start code at the cursor (3 bytes, or 4 with a leading zero) is this AU's own.
+            let own = win[0].1 == cursor.0 && win[0].2 <= cursor.1 + 1;
+            if v & 0x1F == 9 && (win[0].0, win[1].0, win[2].0) == (0, 0, 1) && !own {
+                boundary = Some((win[0].1, win[0].2));
+                break 'scan;
+            }
+            win = [win[1], win[2], (v, n, i as u32)];
+        }
+    }
+    let next = match boundary {
+        Some(b) => b,
+        None if r.eof && any => (r.written, 0),
+        None => return c.ret(NOT_COMPLETED),
+    };
+    // The PTS: the one in the pack where this AU starts, if no AU took it yet; else one frame
+    // (29.97 Hz) on.
+    let (_, pack_pts) = pack_payload(c, addr(r.video_read), VIDEO_ID);
+    let pts = match pack_pts {
+        Some(p) if r.v_pts_pack != Some(r.video_read) => p,
+        _ => r.v_last_pts.map_or(0, |p| p + 3003),
+    };
+    let es = c.mem.read32(au + 16);
+    write_au(c, au, Some(pts), es, 0);
+    if let Some(t) = c.k.trace.as_mut() {
+        t.push(format!("  avc au {}:{} .. {}:{} pts {pts}", cursor.0, cursor.1, next.0, next.1));
+    }
+    let r = c.k.mpeg.rings.get_mut(&rb).unwrap();
+    if pack_pts.is_some() && r.v_pts_pack != Some(r.video_read) {
+        r.v_pts_pack = Some(r.video_read);
+    }
+    r.v_last_pts = Some(pts);
+    (r.video_read, r.v_off) = (next.0, next.1);
+    c.ret(0);
+}
+
+/// The next Atrac3+ access unit, 2048 samples at 44.1 kHz on the audio clock (which starts at
+/// the first Atrac PTS). Packets go once the clock passes the next Atrac PTS after them.
+fn sceMpegGetAtracAu(c: &mut Ctx) {
+    let (h, au) = (handle(c, c.arg(0)), c.arg(2));
+    let Some(rb) = ring_of(c, h) else { return c.ret(INVALID_VALUE) };
+    let Some(r) = c.k.mpeg.rings.get(&rb).cloned() else { return c.ret(INVALID_VALUE) };
+    let addr = |n: u64| r.data + (n % r.packets as u64) as u32 * PACKET;
+    // The Atrac PTS packs buffered from the cursor on.
+    let marks: Vec<(u64, u64)> = (r.atrac_read..r.written).filter_map(|n| pack_payload(c, addr(n), ATRAC_ID).1.map(|p| (n, p))).collect();
+    let Some(&(_, first)) = marks.first() else {
+        return c.ret(NOT_COMPLETED);
+    };
+    let base = r.a_base.unwrap_or(first);
+    let clock = base + r.a_samples * 90_000 / 44_100;
+    // This AU is complete once a later PTS is buffered (or the stream has ended).
+    let last = marks.last().unwrap().1;
+    if last <= clock && !r.eof {
+        return c.ret(NOT_COMPLETED);
+    }
+    if r.eof && clock > last + 4 * 2048 * 90_000 / 44_100 {
+        if let Some(r) = c.k.mpeg.rings.get_mut(&rb) {
+            r.atrac_read = r.written;
+        }
+        return c.ret(NOT_COMPLETED);
+    }
+    let es = c.mem.read32(au + 16);
+    write_au(c, au, Some(clock), es, 0);
+    // Free the packs before the last one at or before the clock.
+    let keep = marks.iter().rev().find(|m| m.1 <= clock).map_or(r.atrac_read, |m| m.0);
+    let r = c.k.mpeg.rings.get_mut(&rb).unwrap();
+    r.a_base = Some(base);
+    r.a_samples += 2048;
+    r.atrac_read = keep;
+    c.ret(0);
+}
+
+/// SceMpegAvcMode: -1, the pixel format (0 5650, 1 5551, 2 4444, 3 8888).
+fn sceMpegAvcDecodeMode(c: &mut Ctx) {
+    let (h, mode) = (handle(c, c.arg(0)), c.arg(1));
+    let fmt = c.mem.read32(mode + 4);
+    if fmt > 3 {
+        return c.ret(INVALID_VALUE);
+    }
+    if let Some(m) = c.k.mpeg.handles.get_mut(&h) {
+        m.pixel_format = fmt;
+    }
+    c.ret(0);
+}
+
+/// A black 272-line frame at `*buf`, `width` pixels a line; `*init` = 1, a frame was output.
+fn sceMpegAvcDecode(c: &mut Ctx) {
+    let (h, width, buf, init) = (handle(c, c.arg(0)), c.arg(2), c.arg(3), c.arg(4));
+    let fmt = c.k.mpeg.handles.get(&h).map_or(3, |m| m.pixel_format);
+    let bpp = if fmt == 3 { 4 } else { 2 };
+    let dst = c.mem.read32(buf);
+    c.mem.fill(dst, 0, (width.min(1024) * 272 * bpp) as usize);
+    if init != 0 {
+        c.mem.write32(init, 1);
+    }
+    c.ret(0);
+}
+
+fn sceMpegAvcDecodeStop(c: &mut Ctx) {
+    let status = c.arg(3);
+    if status != 0 {
+        c.mem.write32(status, 0);
+    }
+    c.ret(0);
+}
+
+fn sceMpegAvcDecodeFlush(c: &mut Ctx) {
+    c.ret(0);
+}
+
+/// Silence: one AU's decoded samples.
+fn sceMpegAtracDecode(c: &mut Ctx) {
+    let buf = c.arg(2);
+    c.mem.fill(buf, 0, ATRAC_OUT_SIZE as usize);
+    c.ret(0);
+}
+
+fn sceMpegChangeGetAuMode(c: &mut Ctx) {
+    c.ret(0);
+}
+
+fn sceMpegChangeGetAvcAuMode(c: &mut Ctx) {
+    c.ret(0);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn pts_decoding() {
+        // PTS 0x1_2345_6789 in the 5-byte marker layout ('0010' prefix, marker bits set).
+        let pts: u64 = 0x1_2345_6789;
+        let enc = [
+            0x21 | (((pts >> 30) & 7) << 1) as u8,
+            (pts >> 22) as u8,
+            (((pts >> 15) & 0x7F) << 1) as u8 | 1,
+            (pts >> 7) as u8,
+            ((pts & 0x7F) << 1) as u8 | 1,
+        ];
+        let q = |k: usize| enc[k] as u64;
+        let back = ((q(0) >> 1) & 7) << 30 | q(1) << 22 | (q(2) >> 1) << 15 | q(3) << 7 | q(4) >> 1;
+        assert_eq!(back, pts);
+    }
+}

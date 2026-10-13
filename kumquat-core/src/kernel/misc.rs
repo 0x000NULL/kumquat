@@ -102,11 +102,66 @@ pub static UTILITY: Library = Library {
         func!(sceUtilityUnloadNetModule, 1),
         func!(sceUtilityLoadAvModule, 1),
         func!(sceUtilityUnloadAvModule, 1),
+        func!(sceUtilitySavedataInitStart, 1),
+        func!(sceUtilitySavedataGetStatus, 0),
+        func!(sceUtilitySavedataUpdate, 1),
+        func!(sceUtilitySavedataShutdownStart, 0),
     ],
 };
 
 // The utility modules (network, AV codecs, fonts, ...) are firmware: their libraries are HLE'd,
 // so loading one only succeeds.
+// The savedata utility (psputility_savedata.h), basic until M6: there is no memory stick, so
+// every request finishes at once with its mode's NO_MEMSTICK result (numbers from uofw's
+// utility_savedata.h). Status (pspsdk): 1 starting, 2 running, 3 finished, 4 shutting down,
+// 0 idle; each GetStatus moves it on one step.
+
+/// The result of a SceUtilitySavedataParam mode (PspUtilitySavedataMode) with no memory stick.
+fn savedata_no_ms(mode: u32) -> u32 {
+    match mode {
+        0 | 2 | 4 => 0x8011_0301,      // AUTOLOAD, LOAD, LISTLOAD
+        1 | 3 | 5 => 0x8011_0381,      // AUTOSAVE, SAVE, LISTSAVE
+        6 | 7 | 9 | 10 => 0x8011_0341, // the deletes
+        8 => 0x8011_03C1,              // SIZES
+        _ => 0x8011_0321,              // the read/write modes
+    }
+}
+
+fn sceUtilitySavedataInitStart(c: &mut Ctx) {
+    let p = c.arg(0);
+    if c.k.savedata_status != 0 {
+        return c.ret(0x8011_0001); // SCE_UTILITY_ERROR_INVALID_STATUS (busy)
+    }
+    // pspUtilityDialogCommon is 48 bytes, result at 28; the mode follows it.
+    let mode = c.mem.read32(p + 48);
+    c.mem.write32(p + 28, savedata_no_ms(mode));
+    c.k.savedata_status = 1;
+    c.ret(0);
+}
+
+fn sceUtilitySavedataGetStatus(c: &mut Ctx) {
+    let s = c.k.savedata_status;
+    c.k.savedata_status = match s {
+        1 => 2,
+        2 => 3,
+        4 => 0,
+        s => s,
+    };
+    c.ret(s);
+}
+
+fn sceUtilitySavedataUpdate(c: &mut Ctx) {
+    c.ret(0);
+}
+
+fn sceUtilitySavedataShutdownStart(c: &mut Ctx) {
+    if c.k.savedata_status != 3 {
+        return c.ret(0x8011_0001);
+    }
+    c.k.savedata_status = 4;
+    c.ret(0);
+}
+
 fn sceUtilityLoadModule(c: &mut Ctx) {
     c.ret(0);
 }

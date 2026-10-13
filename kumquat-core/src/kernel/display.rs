@@ -89,6 +89,8 @@ pub static DISPLAY: Library = Library {
         func!(sceDisplayWaitVblank, 0),
         func!(sceDisplayWaitVblankCB, 0),
         func!(sceDisplayGetVcount, 0),
+        func!(sceDisplayGetCurrentHcount, 0),
+        func!(sceDisplayGetAccumulatedHcount, 0),
         func!(sceDisplayIsVblank, 0),
     ],
 };
@@ -167,6 +169,24 @@ fn sceDisplayWaitVblankCB(c: &mut Ctx) {
 
 fn sceDisplayGetVcount(c: &mut Ctx) {
     let v = c.k.vblanks as u32;
+    c.ret(v);
+}
+
+/// Lines in a frame: 272 shown and 14 of blanking, one VBLANK_PS apart.
+const LINES: u64 = 286;
+
+/// Lines since boot.
+fn hcount(c: &Ctx) -> u64 {
+    c.k.now / (super::VBLANK_PS / LINES)
+}
+
+fn sceDisplayGetCurrentHcount(c: &mut Ctx) {
+    let v = (hcount(c) % LINES) as u32;
+    c.ret(v);
+}
+
+fn sceDisplayGetAccumulatedHcount(c: &mut Ctx) {
+    let v = hcount(c) as u32;
     c.ret(v);
 }
 

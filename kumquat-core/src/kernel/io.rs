@@ -119,6 +119,7 @@ pub static IOFILEMGR: Library = Library {
         func!(sceIoDclose, 1),
         func!(sceIoGetstat, 2),
         func!(sceIoChdir, 1),
+        func!(sceIoAssign, 6),
         func!(sceIoMkdir, 2),
         func!(sceIoRmdir, 1),
         func!(sceIoRemove, 1),
@@ -424,6 +425,11 @@ fn sceIoGetstat(c: &mut Ctx) {
         }
         None => c.ret(ERRNO_FILE_NOT_FOUND),
     }
+}
+
+/// Mounting a device: every device Kumquat has is mounted already.
+fn sceIoAssign(c: &mut Ctx) {
+    c.ret(0);
 }
 
 fn sceIoChdir(c: &mut Ctx) {

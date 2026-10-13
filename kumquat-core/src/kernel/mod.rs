@@ -25,7 +25,9 @@ pub mod io;
 pub mod loader;
 pub mod misc;
 pub mod modmgr;
+pub mod mpeg;
 pub mod nid;
+pub mod pool;
 pub mod rtc;
 pub mod sync;
 pub mod sysmem;
@@ -46,12 +48,15 @@ pub const SYS_THREAD_RETURN: u32 = INTERNAL_BASE;
 pub const SYS_CALLBACK_RETURN: u32 = INTERNAL_BASE + 1;
 /// An interrupt handler returned.
 pub const SYS_INTR_RETURN: u32 = INTERNAL_BASE + 2;
+/// A guest function called from HLE code returned (thread::call_guest).
+pub const SYS_GUEST_RETURN: u32 = INTERNAL_BASE + 3;
 
 /// The kernel's own code page in kernel RAM: trampolines user code returns into (8 bytes each).
 pub const TRAMPOLINES: u32 = 0x0800_0000;
 pub const THREAD_RETURN_ADDR: u32 = TRAMPOLINES;
 pub const CALLBACK_RETURN_ADDR: u32 = TRAMPOLINES + 8;
 pub const INTR_RETURN_ADDR: u32 = TRAMPOLINES + 16;
+pub const GUEST_RETURN_ADDR: u32 = TRAMPOLINES + 24;
 /// The interrupt handlers' stack, 64 KB of kernel RAM below this.
 pub const INTR_STACK_TOP: u32 = 0x0802_0000;
 
@@ -80,6 +85,8 @@ macro_rules! func {
 static LIBRARIES: &[&Library] = &[
     &thread::THREADMAN,
     &sync::THREADMAN_SYNC,
+    &pool::THREADMAN_POOL,
+    &mpeg::MPEG,
     &intr::INTR,
     &misc::SUSPEND,
     &misc::IMPOSE,
@@ -193,6 +200,10 @@ pub struct Kernel {
     pub modules: Vec<loader::Module>,
     /// Vblanks so far, and when the next one is.
     pub vblanks: u64,
+    /// The savedata utility's status (sceUtilitySavedataGetStatus).
+    pub savedata_status: u32,
+    /// sceMpeg's rings and handles.
+    pub mpeg: mpeg::Mpeg,
     pub next_vblank: u64,
     /// The pad as the frontend or an input script holds it now (sceCtrl's bits), and the nub.
     pub buttons: u32,
@@ -253,6 +264,8 @@ impl Kernel {
             resched: false,
             modules: Vec::new(),
             vblanks: 0,
+            savedata_status: 0,
+            mpeg: mpeg::Mpeg::default(),
             next_vblank: VBLANK_PS,
             buttons: 0,
             analog: (128, 128),
@@ -298,6 +311,8 @@ impl Kernel {
         mem.write32(CALLBACK_RETURN_ADDR + 4, 0);
         mem.write32(INTR_RETURN_ADDR, syscall(SYS_INTR_RETURN));
         mem.write32(INTR_RETURN_ADDR + 4, 0);
+        mem.write32(GUEST_RETURN_ADDR, syscall(SYS_GUEST_RETURN));
+        mem.write32(GUEST_RETURN_ADDR + 4, 0);
     }
 
     /// Links an import: returns its syscall code.
@@ -372,6 +387,7 @@ impl Kernel {
             }
             SYS_CALLBACK_RETURN => thread::callback_return(&mut Ctx { cpu, mem, k: self }),
             SYS_INTR_RETURN => intr::intr_return(&mut Ctx { cpu, mem, k: self }),
+            SYS_GUEST_RETURN => thread::guest_return(&mut Ctx { cpu, mem, k: self }),
             _ => self.exit = Some(Exit::Kernel(format!("unknown kernel trampoline {code:#x}"))),
         }
     }

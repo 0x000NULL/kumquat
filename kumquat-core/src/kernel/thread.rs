@@ -72,6 +72,17 @@ pub enum Wait {
         mode: u32,
         out: u32,
     },
+    /// sceKernelAllocateVpl: until `size` bytes fit; `*out` then gets the address.
+    Vpl {
+        uid: u32,
+        size: u32,
+        out: u32,
+    },
+    /// sceKernelAllocateFpl: until a block is free; `*out` then gets its address.
+    Fpl {
+        uid: u32,
+        out: u32,
+    },
     /// sceKernelStartModule: until the module_start thread ends; then `*status` gets its result
     /// and the caller gets the module's uid.
     ModuleStart {
@@ -90,6 +101,8 @@ impl Wait {
             Wait::Delay => 2,
             Wait::Sema { .. } => 3,
             Wait::EventFlag { .. } => 4,
+            Wait::Vpl { .. } => 6,
+            Wait::Fpl { .. } => 7,
             Wait::ThreadEnd(_) => 9,
             Wait::LwMutex { .. } => 13,
             Wait::Vblank | Wait::Ctrl { .. } => 20,
@@ -160,6 +173,23 @@ pub struct Thread {
     pub cb_wait: bool,
     /// What a running callback interrupted, innermost last.
     pub saved: Vec<Saved>,
+    /// HLE calls waiting for a guest function they called (call_guest), innermost last.
+    pub guest: Vec<GuestFrame>,
+}
+
+/// How an HLE call carries on when the guest function it called returns (with that function's
+/// v0). An enum, not a closure, so a thread's state stays plain data.
+#[derive(Clone, Debug)]
+pub enum Then {
+    /// sceMpegRingbufferPut: the ring's read callback returned.
+    MpegPut { rb: u32, want: u32, done: u32 },
+}
+
+#[derive(Clone, Debug)]
+pub struct GuestFrame {
+    /// The thread inside the HLE call, as it returns to its caller.
+    pub ctx: ThreadCtx,
+    pub then: Then,
 }
 
 /// A thread's state while one of its callbacks runs.
@@ -283,6 +313,8 @@ pub enum Object {
     LwMutex(LwMutex),
     Callback(Callback),
     EventFlag(super::sync::EventFlag),
+    Vpl(super::pool::Vpl),
+    Fpl(super::pool::Fpl),
 }
 
 #[derive(Clone, Debug)]
@@ -410,6 +442,37 @@ pub fn dispatch(c: &mut Ctx, thread: u32) -> bool {
     true
 }
 
+/// From inside an HLE call on the current thread: runs guest function `func` with `args` in
+/// a0.. (on the same thread, below its stack), then `then` finishes the HLE call with the
+/// function's result. The HLE call itself returns without setting v0.
+pub fn call_guest(c: &mut Ctx, func: u32, args: &[u32], then: Then) {
+    let Some(cur) = c.k.threads.current else { return };
+    let mut ctx = ThreadCtx::default();
+    ctx.save(c.cpu);
+    let Some(t) = c.k.threads.get_mut(cur) else { return };
+    t.guest.push(GuestFrame { ctx, then });
+    for (i, &a) in args.iter().enumerate() {
+        c.cpu.r[reg::A0 + i] = a;
+    }
+    c.cpu.r[reg::SP] = (c.cpu.r[reg::SP] - 0x100) & !0xF;
+    c.cpu.r[reg::RA] = super::GUEST_RETURN_ADDR;
+    c.cpu.pc = func;
+    c.cpu.next_pc = func.wrapping_add(4);
+}
+
+/// The guest function call_guest ran returned (the trampoline): back into the HLE call.
+pub fn guest_return(c: &mut Ctx) {
+    let result = c.cpu.r[reg::V0];
+    let Some(frame) = c.k.threads.current.and_then(|cur| c.k.threads.get_mut(cur)).and_then(|t| t.guest.pop()) else {
+        c.k.exit = Some(super::Exit::Kernel("guest return with no HLE call waiting".into()));
+        return;
+    };
+    frame.ctx.load(c.cpu);
+    match frame.then {
+        Then::MpegPut { rb, want, done } => super::mpeg::put_continue(c, rb, want, done, result),
+    }
+}
+
 /// A callback returned (the trampoline, on its thread): a non-zero result deletes it. Then the
 /// next pending callback runs, or the thread goes back to what the callback interrupted.
 pub fn callback_return(c: &mut Ctx) {
@@ -525,6 +588,7 @@ pub fn create(c: &mut Ctx, name: &str, entry: u32, priority: u32, stack_size: u3
         wakeups: 0,
         cb_wait: false,
         saved: Vec::new(),
+        guest: Vec::new(),
     });
     Ok(uid)
 }

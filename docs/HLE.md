@@ -73,6 +73,9 @@ sceKernelStdin, sceKernelStdout, sceKernelStderr: done.
 | sceDisplaySetMode, GetMode, SetFrameBuf, GetFrameBuf | basic (hello, Lumines' double buffering) |
 | sceDisplayWaitVblankStart(CB), WaitVblank(CB), GetVcount, IsVblank | basic |
 
+Also in sceDisplay: sceDisplayGetCurrentHcount and GetAccumulatedHcount, done (286 lines a frame,
+from emulated time). In IoFileMgrForUser: sceIoAssign, stub (every device is mounted).
+
 ## sceGe_user (`kernel/ge.rs`, the GE itself in `ge/`)
 
 | Function | Status |
@@ -137,6 +140,29 @@ The samples are kept on the timeline but not played yet: sound output comes with
 | sceRtcGetTickResolution, GetCurrentTick, GetAccumulativeTime (and the misspelt GetAccumlativeTime), GetCurrentClock, GetCurrentClockLocalTime | basic: ticks are microseconds since 0001-01-01; the clock starts at 2008-01-01 UTC |
 | sceRtcGetTick, SetTick, ConvertUtcToLocalTime, ConvertLocalTimeToUTC, IsLeapYear, GetDaysInMonth, GetDayOfWeek, CheckValid, TickAddMicroseconds, TickAddSeconds, TickAddDays, CompareTick | basic |
 
+## ThreadManForUser, third table (`kernel/pool.rs`)
+
+| Function | Status |
+|---|---|
+| sceKernelCreateVpl, DeleteVpl, AllocateVpl(CB), TryAllocateVpl, FreeVpl, CancelVpl, ReferVplStatus | basic (Ridge Racer): the pool from the partition, first fit inside, 8-byte aligned; waiters served on free |
+| sceKernelCreateFpl, DeleteFpl, AllocateFpl(CB), TryAllocateFpl, FreeFpl, CancelFpl, ReferFplStatus | basic: no title uses them yet |
+
+## sceMpeg (`kernel/mpeg.rs`)
+
+No decoding: AVC frames are black and Atrac3+ silent until the M5 codec decision. Everything
+around the decoders runs, so a movie plays for its real length (or until skipped).
+
+| Function | Status |
+|---|---|
+| sceMpegInit, Finish, QueryMemSize, Create, Delete | basic (Ridge Racer) |
+| sceMpegRingbufferQueryMemSize, Construct, Destruct, AvailableSize, Put | basic: Put runs the game's read callback (thread::call_guest) |
+| sceMpegQueryStreamOffset, QueryStreamSize | done: the PSMF header (checked against Ridge Racer's movie) |
+| sceMpegRegistStream, UnRegistStream, FlushAllStream, FlushStream, MallocAvcEsBuf, FreeAvcEsBuf, QueryAtracEsSize, InitAu | basic |
+| sceMpegGetAvcAu | basic: access units split at H.264 access unit delimiters in the PES payload; PTS from the PES or +3003 |
+| sceMpegGetAtracAu | basic: 2048-sample AUs on a clock from the first Atrac PTS |
+| sceMpegAvcDecode, AvcDecodeMode, AvcDecodeStop, AvcDecodeFlush, AtracDecode | stub: black frames, silence |
+| sceMpegChangeGetAuMode, ChangeGetAvcAuMode | stub |
+
 ## sceAtrac3plus (`kernel/atrac.rs`)
 
 Silent until M5 (the codec decision comes first): each context reads the RIFF
@@ -185,6 +211,7 @@ encoded rate, loops, and decodes to silence.
 | sceKernelLibcTime, LibcClock, LibcGettimeofday | done (fixed epoch) |
 | sceUtilityGetSystemParamInt, GetSystemParamString | done |
 | sceUtilityLoadModule, UnloadModule, LoadNetModule, UnloadNetModule, LoadAvModule, UnloadAvModule | stub (the modules are HLE'd) |
+| sceUtilitySavedataInitStart, GetStatus, Update, ShutdownStart | basic until M6: no memory stick, so each request finishes with its mode's NO_MEMSTICK result; status 1, 2, 3 then 4, 0 (Ridge Racer) |
 | scePowerSet/GetClockFrequency family | done (the CPU clock sets emulated speed) |
 | scePower_EBD177D6 | done, as SetClockFrequency: Patapon calls it with (333, 333, 166) and (222, 222, 111), that call's (pll, cpu, bus) |
 | scePower battery, lock, tick, callbacks | stub |
