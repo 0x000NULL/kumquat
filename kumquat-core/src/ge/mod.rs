@@ -9,6 +9,7 @@
 //! CLUT. Lists run synchronously: [`Ge::run`] executes from a PC to END or to the stall address
 //! and reports why it stopped; time does not pass while the GE draws (COMPAT).
 
+mod patch;
 mod raster;
 mod texture;
 mod vertex;
@@ -22,6 +23,8 @@ pub mod cmd {
     pub const PRIM: u32 = 0x04;
     pub const BEZIER: u32 = 0x05;
     pub const SPLINE: u32 = 0x06;
+    pub const PATCH_DIVISION: u32 = 0x36;
+    pub const PATCH_PRIMITIVE: u32 = 0x37;
     pub const BBOX: u32 = 0x07;
     pub const JUMP: u32 = 0x08;
     pub const BJUMP: u32 = 0x09;
@@ -391,9 +394,8 @@ impl Ge {
                 self.prims += 1;
                 self.draw(mem, (arg >> 16) & 7, arg & 0xFFFF);
             }
-            cmd::BEZIER | cmd::SPLINE => {
-                // Curved surfaces: not drawn yet (M3).
-            }
+            cmd::BEZIER => self.patch(mem, arg, false),
+            cmd::SPLINE => self.patch(mem, arg, true),
             cmd::WORLD_NUM => self.world_i = (arg & 0xF) as usize,
             cmd::WORLD_DATA => {
                 if self.world_i < 12 {

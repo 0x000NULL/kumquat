@@ -5,7 +5,7 @@
 //!
 //! Pixels are sampled at integer coordinates with a top-left fill rule, so a quad with integer
 //! corners covers exactly [x0, x1) x [y0, y1), the same as a sprite. Not yet: lighting, fog,
-//! dithering, logic ops, culling, curved surfaces, mipmaps (M3, listed in PROGRESS).
+//! dithering, logic ops, mipmaps (M3, listed in PROGRESS).
 
 use super::texture::Texture;
 use super::vertex::{ClipV, Layout};
@@ -27,7 +27,7 @@ struct Sv {
 }
 
 /// The state a primitive draws with, read once from the registers.
-struct Pipe {
+pub(super) struct Pipe {
     fb: u32,
     fb_stride: u32,
     fb_fmt: u32,
@@ -51,11 +51,11 @@ struct Pipe {
     flat: bool,
     fog: Option<[u32; 3]>,
     /// Face culling: keep triangles whose screen-space signed area (y down) has this sign.
-    cull: Option<bool>,
+    pub cull: Option<bool>,
 }
 
 impl Ge {
-    fn pipe(&self, through: bool) -> Pipe {
+    pub(super) fn pipe(&self, through: bool) -> Pipe {
         let r = |c| self.reg(c);
         let en = |c| self.enabled(c);
         let clear = (r(cmd::CLEAR_MODE) & 1 != 0).then(|| (r(cmd::CLEAR_MODE) >> 8) & 7);
@@ -166,7 +166,7 @@ impl Ge {
         Sv { x, y, z, q, uq: u * q, vq: vv * q, cq: v.color.map(|c| c * q), fq: v.fog * q }
     }
 
-    fn triangle(&mut self, mem: &mut Memory, pipe: &Pipe, t: [ClipV; 3]) {
+    pub(super) fn triangle(&mut self, mem: &mut Memory, pipe: &Pipe, t: [ClipV; 3]) {
         if pipe.through {
             let s = t.map(|v| self.project(pipe, &v, pipe.tex.as_ref()));
             return self.raster_tri(mem, pipe, s, t[2].color);
@@ -278,7 +278,7 @@ impl Ge {
         }
     }
 
-    fn line(&mut self, mem: &mut Memory, pipe: &Pipe, a: &ClipV, b: &ClipV) {
+    pub(super) fn line(&mut self, mem: &mut Memory, pipe: &Pipe, a: &ClipV, b: &ClipV) {
         let (pa, pb) = (self.project(pipe, a, pipe.tex.as_ref()), self.project(pipe, b, pipe.tex.as_ref()));
         let steps = (pb.x - pa.x).abs().max((pb.y - pa.y).abs()).ceil().max(1.0) as i32;
         for i in 0..steps {
@@ -293,7 +293,7 @@ impl Ge {
         }
     }
 
-    fn point(&mut self, mem: &mut Memory, pipe: &Pipe, a: &ClipV) {
+    pub(super) fn point(&mut self, mem: &mut Memory, pipe: &Pipe, a: &ClipV) {
         let p = self.project(pipe, a, pipe.tex.as_ref());
         let (x, y) = (p.x.floor() as i32, p.y.floor() as i32);
         if self.in_clip(pipe, x, y) {

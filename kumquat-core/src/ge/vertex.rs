@@ -132,12 +132,12 @@ pub fn color(fmt: u32, v: u32) -> [f32; 4] {
 
 /// One decoded vertex before transform: model-space position, normal, uv, colour.
 #[derive(Clone, Copy, Default)]
-struct Raw {
-    pos: [f32; 3],
-    normal: [f32; 3],
-    uv: [f32; 2],
-    color: [f32; 4],
-    weights: [f32; 8],
+pub(super) struct Raw {
+    pub pos: [f32; 3],
+    pub normal: [f32; 3],
+    pub uv: [f32; 2],
+    pub color: [f32; 4],
+    pub weights: [f32; 8],
 }
 
 impl Ge {
@@ -178,6 +178,13 @@ impl Ge {
     /// Decodes vertex `n` of the current vertex array (through the index buffer if any) and
     /// transforms it to clip space.
     pub(super) fn vertex(&self, mem: &Memory, l: &Layout, n: u32) -> ClipV {
+        let r = self.fetch(mem, l, n);
+        self.transform(l, &r)
+    }
+
+    /// Decodes vertex `n` of the current vertex array (through the index buffer if any), with
+    /// the morph targets blended.
+    pub(super) fn fetch(&self, mem: &Memory, l: &Layout, n: u32) -> Raw {
         let idx = match l.index {
             1 => mem.peek8(self.iaddr + n) as u32,
             2 => mem.peek16(self.iaddr + 2 * n) as u32,
@@ -206,6 +213,12 @@ impl Ge {
             acc.weights = r.weights;
             r = acc;
         }
+        r
+    }
+
+    /// A decoded vertex to clip space: skinning, the world, view and projection matrices,
+    /// lighting, fog and texture-coordinate generation.
+    pub(super) fn transform(&self, l: &Layout, r: &Raw) -> ClipV {
         if l.through {
             return ClipV { pos: [r.pos[0], r.pos[1], r.pos[2], 1.0], uv: r.uv, color: r.color, fog: 1.0 };
         }
