@@ -88,17 +88,23 @@ impl Texture {
     }
 
     /// The byte address of texel (x, y) for formats of at least 8 bits, or of its byte for T4.
-    #[inline]
-    fn texel_addr(&self, x: u32, y: u32) -> u32 {
-        let bits = self.bits;
+    #[inline(always)]
+    pub(super) fn texel_addr(&self, x: u32, y: u32) -> u32 {
+        self.addr + self.texel_offset(x, y, self.bits)
+    }
+
+    /// `texel_addr` less `addr`, for a texel of `bits` bits (a constant where the caller knows
+    /// the format).
+    #[inline(always)]
+    fn texel_offset(&self, x: u32, y: u32, bits: u32) -> u32 {
         let bx = x * bits / 8;
         if !self.swizzled {
-            return self.addr + y * (self.bufw * bits / 8) + bx;
+            return y * (self.bufw * bits / 8) + bx;
         }
         let row_bytes = (self.bufw * bits / 8).max(16);
         let blocks_per_row = row_bytes / 16;
         let block = (y / 8) * blocks_per_row + bx / 16;
-        self.addr + block * 128 + (y % 8) * 16 + (bx % 16)
+        block * 128 + (y % 8) * 16 + (bx % 16)
     }
 
     #[inline]
@@ -186,33 +192,55 @@ impl Texture {
     /// The texture's bytes as one slice starting at `addr`, when every texel lies inside one
     /// memory region (no mirror wrap, nothing unmapped); `None` sends fetches the long way.
     #[inline]
+    pub(super) fn source_len(&self) -> usize {
+        (self.texel_addr(self.w - 1, self.h - 1) - self.addr) as usize + 128
+    }
+
+    #[inline]
     fn source<'m>(&self, mem: &'m Memory) -> Option<&'m [u8]> {
         if self.format >= 8 {
             return None;
         }
         // The last texel's address is the highest (addresses grow with x and y in both layouts);
         // a swizzled block reaches at most 128 bytes past its start.
-        let span = (self.texel_addr(self.w - 1, self.h - 1) - self.addr) as usize + 128;
+        let span = self.source_len();
         mem.slice(self.addr).filter(|s| s.len() >= span)
     }
 
     /// The texel at (x, y), read from `src` (see `source`) or through `fetch`.
     #[inline(always)]
     fn texel(&self, ge: &Ge, mem: &Memory, src: Option<&[u8]>, x: u32, y: u32) -> [u8; 4] {
-        let Some(s) = src else {
-            return self.fetch(ge, mem, x, y);
+        match src {
+            Some(s) => self.texel_in::<ANY_FORMAT>(&ge.clut_rgba, s, x, y),
+            None => self.fetch(ge, mem, x, y),
+        }
+    }
+
+    /// The texel at (x, y) from `s`, the texture's bytes from `addr` on (formats 0-7), with the
+    /// decoded CLUT `clut`. `FMT` is the texture's format when the caller knows it at compile
+    /// time, else ANY_FORMAT.
+    #[inline(always)]
+    pub(super) fn texel_in<const FMT: u32>(&self, clut: &[[u8; 4]; 512], s: &[u8], x: u32, y: u32) -> [u8; 4] {
+        let fmt = if FMT == ANY_FORMAT { self.format } else { FMT };
+        let bits = match FMT {
+            3 | 7 => 32,
+            0..=2 | 6 => 16,
+            5 => 8,
+            4 => 4,
+            _ => self.bits,
         };
-        let o = (self.texel_addr(x, y) - self.addr) as usize;
-        match self.format {
-            0..=2 => color8(self.format, u16::from_le_bytes([s[o], s[o + 1]]) as u32),
+        let o = self.texel_offset(x, y, bits) as usize;
+        let lookup = |index: u32| clut[(((index >> self.clut_shift) & self.clut_mask) | (self.clut_start << 4)) as usize & 0x1FF];
+        match fmt {
+            0..=2 => color8(fmt, u16::from_le_bytes([s[o], s[o + 1]]) as u32),
             3 => [s[o], s[o + 1], s[o + 2], s[o + 3]],
             4 => {
                 let b = s[o] as u32;
-                self.clut_color(ge, if x & 1 != 0 { b >> 4 } else { b & 0xF })
+                lookup(if x & 1 != 0 { b >> 4 } else { b & 0xF })
             }
-            5 => self.clut_color(ge, s[o] as u32),
-            6 => self.clut_color(ge, u16::from_le_bytes([s[o], s[o + 1]]) as u32),
-            _ => self.clut_color(ge, u32::from_le_bytes([s[o], s[o + 1], s[o + 2], s[o + 3]])),
+            5 => lookup(s[o] as u32),
+            6 => lookup(u16::from_le_bytes([s[o], s[o + 1]]) as u32),
+            _ => lookup(u32::from_le_bytes([s[o], s[o + 1], s[o + 2], s[o + 3]])),
         }
     }
 
@@ -255,39 +283,52 @@ impl Texture {
         [0, 1, 2, 3].map(|i| (a[i] as f32 * (1.0 - k) + b[i] as f32 * k + 0.5) as u8)
     }
 
-    #[inline]
-    fn wrap(v: i32, size: u32, clamp: bool) -> u32 {
+    #[inline(always)]
+    pub(super) fn wrap(v: i32, size: u32, clamp: bool) -> u32 {
         if clamp { v.clamp(0, size as i32 - 1) as u32 } else { (v as u32) & (size - 1) }
     }
 
     /// Samples at texel coordinates (u, v): nearest, or bilinear between the four nearest
     /// texel centres.
     pub fn sample(&self, ge: &Ge, mem: &Memory, u: f32, v: f32, linear: bool) -> [u8; 4] {
-        let src = self.source(mem);
+        let src = if ge.plain { None } else { self.source(mem) };
+        self.filter(u, v, linear, |x, y| self.texel(ge, mem, src, x, y))
+    }
+
+    /// The filter on texels from `texel`: nearest, or bilinear between the four nearest texel
+    /// centres, at texel coordinates (u, v).
+    #[inline(always)]
+    pub(super) fn filter(&self, u: f32, v: f32, linear: bool, texel: impl Fn(u32, u32) -> [u8; 4]) -> [u8; 4] {
         if !linear {
-            let x = Self::wrap(u.floor() as i32, self.w, self.clamp_u);
-            let y = Self::wrap(v.floor() as i32, self.h, self.clamp_v);
-            return self.texel(ge, mem, src, x, y);
+            let x = Self::wrap(floor_i32(u), self.w, self.clamp_u);
+            let y = Self::wrap(floor_i32(v), self.h, self.clamp_v);
+            return texel(x, y);
         }
         let (fu, fv) = (u - 0.5, v - 0.5);
-        let (x0, y0) = (fu.floor() as i32, fv.floor() as i32);
+        let (x0, y0) = (floor_i32(fu), floor_i32(fv));
         let (ax, ay) = (fu - x0 as f32, fv - y0 as f32);
         let xs = [Self::wrap(x0, self.w, self.clamp_u), Self::wrap(x0 + 1, self.w, self.clamp_u)];
         let ys = [Self::wrap(y0, self.h, self.clamp_v), Self::wrap(y0 + 1, self.h, self.clamp_v)];
-        let t = [
-            self.texel(ge, mem, src, xs[0], ys[0]),
-            self.texel(ge, mem, src, xs[1], ys[0]),
-            self.texel(ge, mem, src, xs[0], ys[1]),
-            self.texel(ge, mem, src, xs[1], ys[1]),
-        ];
-        let mut out = [0u8; 4];
-        for (i, o) in out.iter_mut().enumerate() {
-            let top = t[0][i] as f32 * (1.0 - ax) + t[1][i] as f32 * ax;
-            let bot = t[2][i] as f32 * (1.0 - ax) + t[3][i] as f32 * ax;
-            *o = (top * (1.0 - ay) + bot * ay + 0.5) as u8;
-        }
-        out
+        let t = [texel(xs[0], ys[0]), texel(xs[1], ys[0]), texel(xs[0], ys[1]), texel(xs[1], ys[1])];
+        // Per channel, as four-lane arithmetic (the same operations in the same order).
+        let f = t.map(|c| c.map(|x| x as f32));
+        let (bx, by) = (1.0 - ax, 1.0 - ay);
+        let top: [f32; 4] = std::array::from_fn(|i| f[0][i] * bx + f[1][i] * ax);
+        let bot: [f32; 4] = std::array::from_fn(|i| f[2][i] * bx + f[3][i] * ax);
+        std::array::from_fn(|i| (top[i] * by + bot[i] * ay + 0.5) as u8)
     }
+}
+
+/// `Texture::texel_in`'s format when it is only known at run time.
+pub(super) const ANY_FORMAT: u32 = 0xFF;
+
+/// `x.floor() as i32`, exactly (saturating, NaN to 0), without a libm call: the x86-64 baseline
+/// has no rounding instruction, so `floor` is a call to `floorf`.
+#[inline(always)]
+pub(super) fn floor_i32(x: f32) -> i32 {
+    let i = x as i32;
+    // Truncation rounds negative fractions up; a value too large to truncate is already whole.
+    if (i as f32) > x { i.saturating_sub(1) } else { i }
 }
 
 /// A texel or CLUT entry in pixel format `fmt` (0-3: 5650, 5551, 4444, 8888) as RGBA 0-255;

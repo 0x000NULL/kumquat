@@ -91,6 +91,29 @@ impl Memory {
         }
     }
 
+    /// For the GE's fast path: the `len` bytes at `addr` (a texture) to read, beside the VRAM
+    /// that holds offsets [lo, hi) (what is drawn) to write, and that slice's start in VRAM.
+    /// `None` when the texture is not one run of memory, or lies in VRAM between or across lo
+    /// and hi.
+    pub fn ge_split(&mut self, addr: u32, len: usize, lo: usize, hi: usize) -> Option<(&[u8], &mut [u8], usize)> {
+        match region(addr) {
+            Region::Ram(o) => Some((self.ram.get(o..o + len)?, &mut self.vram, 0)),
+            Region::Scratch(o) => Some((self.scratch.get(o..o + len)?, &mut self.vram, 0)),
+            Region::Vram(t) if t + len <= self.vram.len() => {
+                if hi <= t {
+                    let (draw, tex) = self.vram.split_at_mut(t);
+                    Some((&tex[..len], draw, 0))
+                } else if lo >= t + len {
+                    let (tex, draw) = self.vram.split_at_mut(t + len);
+                    Some((&tex[t..], draw, t + len))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
     /// `true` if `len` bytes at `addr` are all memory.
     pub fn valid(&self, addr: u32, len: u32) -> bool {
         self.slice(addr).is_some_and(|s| s.len() >= len as usize)

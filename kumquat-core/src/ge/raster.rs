@@ -12,6 +12,7 @@
 //! Dithering adds DITH0-3's signed 4-bit entry for (x & 3, y & 3) to each colour component
 //! before a 16-bit framebuffer drops the low bits; a 32-bit framebuffer is not dithered.
 
+use super::fast::Px;
 use super::texture::Texture;
 use super::vertex::{ClipV, Layout};
 use super::{Ge, cmd};
@@ -33,30 +34,30 @@ struct Sv {
 
 /// The state a primitive draws with, read once from the registers.
 pub(super) struct Pipe {
-    fb: u32,
-    fb_stride: u32,
-    fb_fmt: u32,
-    zb: u32,
-    zb_stride: u32,
+    pub fb: u32,
+    pub fb_stride: u32,
+    pub fb_fmt: u32,
+    pub zb: u32,
+    pub zb_stride: u32,
     clip: [i32; 4],
-    min_z: f32,
-    max_z: f32,
-    through: bool,
-    clear: Option<u32>,
-    tex: Option<Texture>,
-    tex_func: u32,
-    env: [u32; 3],
-    alpha_test: Option<(u32, u32, u32)>,
-    color_test: Option<(u32, u32, u32)>,
-    stencil: Option<(u32, u32, u32, u32)>,
-    depth: Option<u32>,
-    depth_write: bool,
-    blend: Option<(u32, u32, u32, u32, u32)>,
-    mask: u32,
+    pub min_z: f32,
+    pub max_z: f32,
+    pub through: bool,
+    pub clear: Option<u32>,
+    pub tex: Option<Texture>,
+    pub tex_func: u32,
+    pub env: [u32; 3],
+    pub alpha_test: Option<(u32, u32, u32)>,
+    pub color_test: Option<(u32, u32, u32)>,
+    pub stencil: Option<(u32, u32, u32, u32)>,
+    pub depth: Option<u32>,
+    pub depth_write: bool,
+    pub blend: Option<(u32, u32, u32, u32, u32)>,
+    pub mask: u32,
     flat: bool,
-    fog: Option<[u32; 3]>,
-    logic: Option<u32>,
-    dither: Option<[i32; 16]>,
+    pub fog: Option<[u32; 3]>,
+    pub logic: Option<u32>,
+    pub dither: Option<[i32; 16]>,
     /// Face culling: keep triangles whose screen-space signed area (y down) has this sign.
     pub cull: Option<bool>,
 }
@@ -246,7 +247,6 @@ impl Ge {
         }
         // Edge i is opposite vertex i: e_i(p) > 0 inside. Top-left rule: a pixel on an edge
         // counts only for top or left edges.
-        let edge = |a: &Sv, b: &Sv, x: f32, y: f32| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
         // With positive area (clockwise on a y-down screen) a left edge runs upward and the
         // top edge runs left to right.
         let top_left = |a: &Sv, b: &Sv| {
@@ -276,30 +276,52 @@ impl Ge {
         };
         let (uqd, vqd, qd) = if per_pixel { (grad(&|p| p.uq), grad(&|p| p.vq), grad(&|p| p.q)) } else { Default::default() };
         let flat = pipe.flat.then_some(flat_color);
-        // The attributes as columns, one per vertex: q, z, uq, vq, the colour, fog.
-        let attr = v.map(|p| [p.q, p.z, p.uq, p.vq, p.cq[0], p.cq[1], p.cq[2], p.cq[3], p.fq]);
+        // The attributes as rows of eight lanes, one per vertex (uq, vq, the colour, fog, z), and
+        // q apart: the per-pixel interpolation and divisions run lane-wise.
+        let attr = v.map(|p| [p.uq, p.vq, p.cq[0], p.cq[1], p.cq[2], p.cq[3], p.fq, p.z]);
+        let qs = v.map(|p| p.q);
+        let edges = [(&v[1], &v[2]), (&v[2], &v[0]), (&v[0], &v[1])];
+        let pass = |i: usize, x: i32, fy: f32| {
+            let w = edge(edges[i].0, edges[i].1, x as f32 + 0.5, fy);
+            !(w < 0.0 || (w == 0.0 && !bias[i]))
+        };
+        // Each edge test is monotonic in x (the same float operations on a growing x), so a
+        // row's covered pixels are one run. The spans below find its ends exactly; vertices
+        // far enough out to overflow the edge products take the plain scan.
+        let spans = !self.plain && v.iter().all(|p| p.x.abs() < 1e6 && p.y.abs() < 1e6);
+        // A covered pixel's edge values, then its depth, colour, u, v, fog and q.
+        let at = |x: i32, fy: f32| {
+            let fx = x as f32 + 0.5;
+            let w = [edge(&v[1], &v[2], fx, fy), edge(&v[2], &v[0], fx, fy), edge(&v[0], &v[1], fx, fy)];
+            let b = [w[0], w[1], w[2], 0.0].map(|e| e / area);
+            let n: [f32; 8] = std::array::from_fn(|k| b[0] * attr[0][k] + b[1] * attr[1][k] + b[2] * attr[2][k]);
+            let q = b[0] * qs[0] + b[1] * qs[1] + b[2] * qs[2];
+            let d: [f32; 8] = std::array::from_fn(|k| n[k] / q);
+            (w, n[7], flat.unwrap_or([d[2], d[3], d[4], d[5]]), d[0], d[1], d[6], q)
+        };
+        let fast = if spans { self.fast(pipe) } else { None };
         for y in min_y..max_y {
             let fy = y as f32 + 0.5;
+            let (l, r) = if spans { row_span(&edges, &pass, min_x, max_x, fy) } else { (min_x, max_x) };
+            if let Some(f) = &fast
+                && self.fast_span(mem, pipe, f, y, l, r, |x| {
+                    let (_, z, c, u, v, _, _) = at(x, fy);
+                    Px { z, c, u, v }
+                })
+            {
+                continue;
+            }
             let mut entered = false;
-            for x in min_x..max_x {
-                let fx = x as f32 + 0.5;
-                let w = [edge(&v[1], &v[2], fx, fy), edge(&v[2], &v[0], fx, fy), edge(&v[0], &v[1], fx, fy)];
-                if (0..3).any(|i| w[i] < 0.0 || (w[i] == 0.0 && !bias[i])) {
-                    // Each edge test is monotonic in x, so a row's pixels are one run: past
-                    // it, nothing more on this row is inside.
+            for x in l..r {
+                let (w, z, color, u, tv, fog, q) = at(x, fy);
+                if !spans && (0..3).any(|i| w[i] < 0.0 || (w[i] == 0.0 && !bias[i])) {
+                    // Past the run nothing more on this row is inside.
                     if entered {
                         break;
                     }
                     continue;
                 }
                 entered = true;
-                let b = w.map(|e| e / area);
-                let interp = |k: usize| b[0] * attr[0][k] + b[1] * attr[1][k] + b[2] * attr[2][k];
-                let q = interp(0);
-                let z = interp(1);
-                let (u, tv) = (interp(2) / q, interp(3) / q);
-                let color = flat.unwrap_or_else(|| [interp(4) / q, interp(5) / q, interp(6) / q, interp(7) / q]);
-                let fog = interp(8) / q;
                 if per_pixel {
                     // d(A/Q) = (dA - (A/Q) dQ) / Q.
                     let (ux, uy) = ((uqd.0 - u * qd.0) / q, (uqd.1 - u * qd.1) / q);
@@ -318,6 +340,7 @@ impl Ge {
         let (pa, pb) = (self.project(pipe, a, pipe.tex.as_ref()), self.project(pipe, b, pipe.tex.as_ref()));
         if let Some(flags) = pipe.clear
             && flags & 3 == 3
+            && !self.plain
             && self.clear_fill(mem, pipe, &pa, &pb, b.color, flags & 4 != 0)
         {
             return;
@@ -336,13 +359,23 @@ impl Ge {
         let dv = if dy != 0.0 { ((vb - va) / dy).abs() } else { 0.0 };
         self.lod = if du.max(dv) > 0.0 { du.max(dv).log2() } else { 0.0 };
         self.lod_w = 1.0;
+        // u depends only on the column: work it out once per column, not once per pixel.
+        let mut us = std::mem::take(&mut self.span_u);
+        us.clear();
+        us.extend((sx..ex).map(|x| if dx != 0.0 { ua + (ub - ua) * (x as f32 + 0.5 - pa.x) / dx } else { ua }));
+        let fast = self.fast(pipe);
         for y in sy..ey {
             let tv = if dy != 0.0 { va + (vb - va) * (y as f32 + 0.5 - pa.y) / dy } else { va };
-            for x in sx..ex {
-                let u = if dx != 0.0 { ua + (ub - ua) * (x as f32 + 0.5 - pa.x) / dx } else { ua };
+            if let Some(f) = &fast
+                && self.fast_span(mem, pipe, f, y, sx, ex, |x| Px { z: pb.z, c: color, u: us[(x - sx) as usize], v: tv })
+            {
+                continue;
+            }
+            for (x, &u) in (sx..ex).zip(&us) {
                 self.fragment(mem, pipe, x, y, pb.z, color, u, tv, b.fog);
             }
         }
+        self.span_u = us;
     }
 
     /// A clear-mode sprite that writes all of colour and alpha: the same value in every pixel
@@ -512,6 +545,59 @@ impl Ge {
     }
 }
 
+/// The edge function of a -> b at (x, y): positive on the inside of a positive-area triangle.
+#[inline(always)]
+fn edge(a: &Sv, b: &Sv, x: f32, y: f32) -> f32 {
+    (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)
+}
+
+/// The run [l, r) of pixels on the row at `fy` that pass all three edge tests (`pass`), within
+/// [min_x, max_x). An edge whose test rises with x (dy < 0) bounds the run on the left, one that
+/// falls (dy > 0) on the right, and a horizontal edge passes or fails the whole row. Each bound
+/// starts from the edge's crossing and walks to the exact pixel with `pass` itself.
+#[inline]
+fn row_span(edges: &[(&Sv, &Sv); 3], pass: &impl Fn(usize, i32, f32) -> bool, min_x: i32, max_x: i32, fy: f32) -> (i32, i32) {
+    let (mut l, mut r) = (min_x, max_x);
+    for (i, (a, b)) in edges.iter().enumerate() {
+        let dy = b.y - a.y;
+        if dy == 0.0 {
+            if !pass(i, min_x, fy) {
+                return (min_x, min_x);
+            }
+            continue;
+        }
+        let cross = a.x + (b.x - a.x) * (fy - a.y) / dy;
+        let guess = (cross - 0.5).ceil();
+        let mut x = if guess.is_nan() { min_x } else { guess.clamp(min_x as f32, max_x as f32) as i32 };
+        if dy < 0.0 {
+            // The first pixel that passes (max_x if none).
+            if x < max_x && pass(i, x, fy) {
+                while x > min_x && pass(i, x - 1, fy) {
+                    x -= 1;
+                }
+            } else {
+                while x < max_x && !pass(i, x, fy) {
+                    x += 1;
+                }
+            }
+            l = l.max(x);
+        } else {
+            // The first pixel that fails (max_x if none).
+            if x < max_x && !pass(i, x, fy) {
+                while x > min_x && !pass(i, x - 1, fy) {
+                    x -= 1;
+                }
+            } else {
+                while x < max_x && pass(i, x, fy) {
+                    x += 1;
+                }
+            }
+            r = r.min(x);
+        }
+    }
+    (l, r.max(l))
+}
+
 /// The logic ops (GU_CLEAR .. GU_SET) on one 8-bit component: `s` incoming, `d` stored.
 #[inline]
 fn logic(op: u32, s: u32, d: u32) -> u32 {
@@ -536,8 +622,8 @@ fn logic(op: u32, s: u32, d: u32) -> u32 {
 }
 
 /// The comparison functions (GU_NEVER .. GU_GEQUAL): `a` is the incoming value.
-#[inline]
-fn test(func: u32, a: u32, b: u32) -> bool {
+#[inline(always)]
+pub(super) fn test(func: u32, a: u32, b: u32) -> bool {
     match func {
         0 => false,
         1 => true,
@@ -568,7 +654,8 @@ fn mul(a: u32, b: u32) -> u32 {
 
 /// The texture function (GU_TFX_*), with TEX_FUNC bit 8 = use the texture's alpha and bit 16 =
 /// double the colour.
-fn tex_func(f: u32, c: [u32; 4], t: [u32; 4], env: [u32; 3]) -> [u32; 4] {
+#[inline(always)]
+pub(super) fn tex_func(f: u32, c: [u32; 4], t: [u32; 4], env: [u32; 3]) -> [u32; 4] {
     let tcc = f & 0x100 != 0;
     let mut out = match f & 7 {
         0 => [mul(c[0], t[0]), mul(c[1], t[1]), mul(c[2], t[2]), if tcc { mul(c[3], t[3]) } else { c[3] }],
@@ -596,7 +683,13 @@ fn tex_func(f: u32, c: [u32; 4], t: [u32; 4], env: [u32; 3]) -> [u32; 4] {
     out
 }
 
-fn blend(s: [u32; 4], d: [u32; 4], sa: u32, da: u32, op: u32, fixa: u32, fixb: u32) -> [u32; 4] {
+#[inline(always)]
+pub(super) fn blend(s: [u32; 4], d: [u32; 4], sa: u32, da: u32, op: u32, fixa: u32, fixb: u32) -> [u32; 4] {
+    if (sa, da, op) == (2, 3, 0) {
+        // The common case (source alpha, one minus source alpha, add), computed directly.
+        let (a, b) = (s[3], 255 - s[3]);
+        return [(s[0] * a + d[0] * b) / 255, (s[1] * a + d[1] * b) / 255, (s[2] * a + d[2] * b) / 255, s[3]];
+    }
     let fix = |f: u32| [f & 0xFF, (f >> 8) & 0xFF, (f >> 16) & 0xFF];
     // A factor per channel, 0-510 (the doubled alphas reach 510).
     let factor = |sel: u32, other: [u32; 4], fixed: [u32; 3]| -> [u32; 3] {
@@ -635,21 +728,38 @@ fn blend(s: [u32; 4], d: [u32; 4], sa: u32, da: u32, op: u32, fixa: u32, fixb: u
 /// A framebuffer pixel as RGBA 0-255 (5650 reads alpha 0).
 #[inline]
 fn read_fb(mem: &Memory, a: u32, fmt: u32) -> [u32; 4] {
-    if fmt == 3 {
-        return mem.peek32(a).to_le_bytes().map(|b| b as u32);
-    }
-    let v = mem.peek16(a) as u32;
+    unpack(fmt, if fmt == 3 { mem.peek32(a) } else { mem.peek16(a) as u32 })
+}
+
+/// A framebuffer value in format `fmt` as RGBA 0-255.
+#[inline(always)]
+pub(super) fn unpack(fmt: u32, v: u32) -> [u32; 4] {
     let c5 = |x: u32| (x << 3) | (x >> 2);
     match fmt {
         0 => [c5(v & 31), ((v >> 5) & 63) << 2 | ((v >> 5) & 63) >> 4, c5((v >> 11) & 31), 0],
         1 => [c5(v & 31), c5((v >> 5) & 31), c5((v >> 10) & 31), if v & 0x8000 != 0 { 255 } else { 0 }],
-        _ => [(v & 15) * 17, ((v >> 4) & 15) * 17, ((v >> 8) & 15) * 17, ((v >> 12) & 15) * 17],
+        2 => [(v & 15) * 17, ((v >> 4) & 15) * 17, ((v >> 8) & 15) * 17, ((v >> 12) & 15) * 17],
+        _ => v.to_le_bytes().map(|b| b as u32),
+    }
+}
+
+/// The write mask (ABGR8888, set bits kept) in the bits of framebuffer format `fmt`.
+#[inline(always)]
+pub(super) fn fb_mask(fmt: u32, mask: u32) -> u32 {
+    if mask == 0 {
+        return 0;
+    }
+    match fmt {
+        0 => ((mask & 0xF8) >> 3) | ((mask & 0xFC00) >> 5) | ((mask & 0xF8_0000) >> 8),
+        1 => ((mask & 0xF8) >> 3) | ((mask & 0xF800) >> 6) | ((mask & 0xF8_0000) >> 9) | ((mask >> 16) & 0x8000),
+        2 => ((mask & 0xF0) >> 4) | ((mask & 0xF000) >> 8) | ((mask & 0xF0_0000) >> 12) | ((mask >> 16) & 0xF000),
+        _ => mask,
     }
 }
 
 /// RGBA 0-255 packed in a framebuffer format.
-#[inline]
-fn pack(fmt: u32, c: [u32; 4]) -> u32 {
+#[inline(always)]
+pub(super) fn pack(fmt: u32, c: [u32; 4]) -> u32 {
     match fmt {
         0 => (c[0] >> 3) | ((c[1] >> 2) << 5) | ((c[2] >> 3) << 11),
         1 => (c[0] >> 3) | ((c[1] >> 3) << 5) | ((c[2] >> 3) << 10) | ((c[3] >> 7) << 15),
@@ -685,19 +795,235 @@ fn fill(mem: &mut Memory, a: u32, bpp: u32, n: u32, v: u32) {
 #[inline]
 fn write_fb(mem: &mut Memory, a: u32, fmt: u32, c: [u32; 4], mask: u32) {
     let v = pack(fmt, c);
+    let m = fb_mask(fmt, mask);
     if fmt == 3 {
-        let v = if mask != 0 { (v & !mask) | (mem.peek32(a) & mask) } else { v };
+        let v = if m != 0 { (v & !m) | (mem.peek32(a) & m) } else { v };
         return mem.write32(a, v);
     }
-    let m = if mask == 0 {
-        0
-    } else {
-        match fmt {
-            0 => ((mask & 0xF8) >> 3) | ((mask & 0xFC00) >> 5) | ((mask & 0xF8_0000) >> 8),
-            1 => ((mask & 0xF8) >> 3) | ((mask & 0xF800) >> 6) | ((mask & 0xF8_0000) >> 9) | ((mask >> 16) & 0x8000),
-            _ => ((mask & 0xF0) >> 4) | ((mask & 0xF000) >> 8) | ((mask & 0xF0_0000) >> 12) | ((mask >> 16) & 0xF000),
-        }
-    };
     let v = if m != 0 { (v & !m) | (mem.peek16(a) as u32 & m) } else { v };
     mem.write16(a, v as u16);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mem::{RAM_BASE, VRAM_BASE};
+
+    /// A small LCG: the same stream on every run.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u32 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (self.0 >> 33) as u32
+        }
+        fn f(&mut self, lo: f32, hi: f32) -> f32 {
+            lo + (hi - lo) * (self.next() as f32 / (1u32 << 31) as f32)
+        }
+        /// Now and then snapped to a whole or half pixel, for exact edge and centre hits.
+        fn coord(&mut self, lo: f32, hi: f32) -> f32 {
+            let c = self.f(lo, hi);
+            match self.next() % 4 {
+                0 => c.round(),
+                1 => c.floor() + 0.5,
+                _ => c,
+            }
+        }
+    }
+
+    /// Draws the same random scene into a fresh memory and returns VRAM and the pixel count.
+    fn scene(plain: bool, setup: u32) -> (Vec<u8>, u64) {
+        let mut ge = Ge::default();
+        let mut mem = Memory::new();
+        ge.plain = plain;
+        let mut rng = Rng(0x6b75_6d71 + setup as u64);
+        // 64 KB of random texels in RAM and in VRAM (past the buffers), a random CLUT.
+        for i in 0..0x1_0000 {
+            mem.write8(RAM_BASE + 0x80_0000 + i, rng.next() as u8);
+            mem.write8(VRAM_BASE + 0x18_0000 + i, rng.next() as u8);
+        }
+        for b in ge.clut.iter_mut() {
+            *b = rng.next() as u8;
+        }
+        let r = &mut ge.regs;
+        // Per setup: framebuffer format, texture format (None: untextured), swizzled, filter
+        // (min | mag << 8), wrap, texture function, blend, depth (test, write), dither, mask,
+        // texture in VRAM, flat shading.
+        let (fb_fmt, tex, swz, filter, wrap, tfx, blend, depth, dither, mask, in_vram, flat) = match setup {
+            0 => (3, None, false, 0, 0, 0, Some(2 | (3 << 4)), None, false, 0, false, false),
+            1 => (3, Some(5), true, 0x101, 0, 0x100, Some(2 | (3 << 4)), None, false, 0, false, false),
+            2 => (1, Some(5), true, 0x101, 0, 0x100, Some(2 | (3 << 4)), Some((7, true)), true, 0, false, false),
+            3 => (0, Some(4), false, 0x100, 0, 0x100, None, Some((4, false)), false, 0x00FF_00F0, false, false),
+            4 => (2, Some(3), true, 0x001, 0x101, 0x101, Some(0xA | (0xA << 4) | (1 << 8)), None, true, 0xFF00_0000, false, false),
+            5 => (3, Some(1), false, 0x101, 0x101, 0x10002, Some(2 | (3 << 4)), Some((6, true)), false, 0, false, true),
+            _ => (3, Some(5), false, 0x101, 0, 0x100, Some(2 | (3 << 4)), None, false, 0, true, false),
+        };
+        r[cmd::FBP as usize] = 0;
+        r[cmd::FBW as usize] = 512;
+        r[cmd::FB_FORMAT as usize] = fb_fmt;
+        r[cmd::ZBP as usize] = 0x08_8000;
+        r[cmd::ZBW as usize] = 512;
+        r[cmd::SCISSOR2 as usize] = 479 | (271 << 10);
+        r[cmd::MAX_Z as usize] = 0xFFFF;
+        r[cmd::SHADE_MODE as usize] = if flat { 0 } else { 1 };
+        r[cmd::MASK_COLOR as usize] = mask & 0xFF_FFFF;
+        r[cmd::MASK_ALPHA as usize] = mask >> 24;
+        if let Some(b) = blend {
+            r[cmd::BLEND_ENABLE as usize] = 1;
+            r[cmd::BLEND_MODE as usize] = b;
+            r[cmd::BLEND_FIXA as usize] = 0x40_80C0;
+            r[cmd::BLEND_FIXB as usize] = 0x20_1008;
+        }
+        if let Some(fmt) = tex {
+            r[cmd::TEXTURE_ENABLE as usize] = 1;
+            r[cmd::TEX_FORMAT as usize] = fmt;
+            r[cmd::TEX_MODE as usize] = swz as u32;
+            r[cmd::TEX_ADDR0 as usize] = if in_vram { 0x18_0000 } else { 0x80_0000 };
+            r[cmd::TEX_BUFW0 as usize] = 64 | (if in_vram { 0x04 } else { 0x08 } << 16);
+            r[cmd::TEX_SIZE0 as usize] = 6 | (6 << 8);
+            r[cmd::TEX_FILTER as usize] = filter;
+            r[cmd::TEX_WRAP as usize] = wrap;
+            r[cmd::TEX_FUNC as usize] = tfx;
+            r[cmd::TEX_ENV_COLOR as usize] = 0x30_6090;
+            r[cmd::CLUT_FORMAT as usize] = (if fmt == 4 { 1 } else { 3 }) | (0xFF << 8) | (if fmt == 4 { 2 << 2 } else { 0 });
+            r[cmd::ALPHA_TEST_ENABLE as usize] = 1;
+            r[cmd::ALPHA_TEST as usize] = 6 | (0x10 << 8) | (0xFF << 16);
+        }
+        if let Some((func, write)) = depth {
+            r[cmd::Z_TEST_ENABLE as usize] = 1;
+            r[cmd::Z_TEST as usize] = func;
+            r[cmd::Z_MASK as usize] = !write as u32;
+        }
+        if dither {
+            r[cmd::DITHER_ENABLE as usize] = 1;
+            r[cmd::DITH0 as usize] = 0x1234;
+            r[cmd::DITH0 as usize + 2] = 0xF0E1;
+        }
+        let pipe = ge.pipe(false);
+        for _ in 0..800 {
+            let v = [0; 3].map(|_| {
+                let q = rng.f(0.05, 2.0);
+                let c = [0; 4].map(|_| rng.f(0.0, 255.0));
+                Sv {
+                    x: rng.coord(-40.0, 520.0),
+                    y: rng.coord(-40.0, 310.0),
+                    z: rng.f(0.0, 65535.0),
+                    q,
+                    uq: rng.f(-80.0, 80.0) * q,
+                    vq: rng.f(-80.0, 80.0) * q,
+                    cq: c.map(|c| c * q),
+                    fq: q,
+                }
+            });
+            ge.raster_tri(&mut mem, &pipe, v, [255.0, 128.0, 64.0, 200.0]);
+        }
+        // Sprites (through mode) and clears.
+        let mut through = ge.pipe(true);
+        let corner = |rng: &mut Rng| ClipV {
+            pos: [rng.coord(-20.0, 500.0), rng.coord(-20.0, 290.0), rng.f(0.0, 65535.0), 1.0],
+            uv: [rng.f(-64.0, 128.0), rng.f(-64.0, 128.0)],
+            color: [0; 4].map(|_| rng.f(0.0, 255.0)),
+            fog: 1.0,
+        };
+        for i in 0..400 {
+            through.clear = (i % 5 == 0).then_some(if i % 10 == 0 { 7 } else { 3 });
+            let (a, b) = (corner(&mut rng), corner(&mut rng));
+            ge.sprite(&mut mem, &through, &a, &b);
+        }
+        (mem.vram.clone(), ge.pixels)
+    }
+
+    /// Lumines' title layers: full-screen through-mode quads (two triangles each) of a
+    /// 512x512 swizzled CLUT8 texture, bilinear, modulated, alpha-tested and blended into
+    /// 8888. `cargo test --release -p kumquat-core raster_speed -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn raster_speed() {
+        for (name, plain, linear, sprite) in [
+            ("fast", false, true, false),
+            ("plain", true, true, false),
+            ("fast nearest", false, false, false),
+            ("fast sprite", false, true, true),
+        ] {
+            let mut ge = Ge::default();
+            let mut mem = Memory::new();
+            ge.plain = plain;
+            let mut rng = Rng(7);
+            for i in 0..512 * 512 {
+                mem.write8(RAM_BASE + 0x80_0000 + i, rng.next() as u8);
+            }
+            for b in ge.clut.iter_mut() {
+                *b = rng.next() as u8 | 0x80;
+            }
+            let r = &mut ge.regs;
+            r[cmd::FBW as usize] = 512;
+            r[cmd::FB_FORMAT as usize] = 3;
+            r[cmd::SCISSOR2 as usize] = 479 | (271 << 10);
+            r[cmd::MAX_Z as usize] = 0xFFFF;
+            r[cmd::SHADE_MODE as usize] = 1;
+            r[cmd::BLEND_ENABLE as usize] = 1;
+            r[cmd::BLEND_MODE as usize] = 2 | (3 << 4);
+            r[cmd::TEXTURE_ENABLE as usize] = 1;
+            r[cmd::TEX_FORMAT as usize] = 5;
+            r[cmd::TEX_MODE as usize] = 1;
+            r[cmd::TEX_ADDR0 as usize] = 0x80_0000;
+            r[cmd::TEX_BUFW0 as usize] = 512 | (0x08 << 16);
+            r[cmd::TEX_SIZE0 as usize] = 9 | (9 << 8);
+            r[cmd::TEX_FILTER as usize] = if linear { 0x101 } else { 0 };
+            r[cmd::TEX_FUNC as usize] = 0x100;
+            r[cmd::CLUT_FORMAT as usize] = 3 | (0xFF << 8);
+            r[cmd::ALPHA_TEST_ENABLE as usize] = 1;
+            r[cmd::ALPHA_TEST as usize] = 6 | (0xFF << 16);
+            let pipe = ge.pipe(true);
+            let v = |x: f32, y: f32| ClipV { pos: [x, y, 0.0, 1.0], uv: [x, y], color: [255.0, 255.0, 255.0, 160.0], fog: 1.0 };
+            let quad = [v(0.0, 0.0), v(480.0, 0.0), v(0.0, 272.0), v(480.0, 272.0)];
+            let start = std::time::Instant::now();
+            for _ in 0..40 {
+                if sprite {
+                    ge.sprite(&mut mem, &pipe, &quad[0], &quad[3]);
+                } else {
+                    ge.triangle(&mut mem, &pipe, [quad[0], quad[1], quad[2]]);
+                    ge.triangle(&mut mem, &pipe, [quad[2], quad[1], quad[3]]);
+                }
+            }
+            let t = start.elapsed().as_secs_f64();
+            eprintln!("{name}: {:.2} ns/pixel ({} pixels)", t * 1e9 / ge.pixels as f64, ge.pixels);
+        }
+    }
+
+    #[test]
+    fn floor_i32_is_floor() {
+        let special = [
+            0.0,
+            -0.0,
+            0.5,
+            -0.5,
+            1.0,
+            -1.0,
+            -1e-30,
+            8388607.5,
+            -8388607.5,
+            2147483520.0,
+            -2147483648.0,
+            2147483648.0,
+            -2147483904.0,
+            1e30,
+            -1e30,
+        ];
+        let all = special.into_iter().chain([f32::INFINITY, f32::NEG_INFINITY, f32::NAN, f32::MIN_POSITIVE, -f32::MIN_POSITIVE]);
+        for x in all.chain((0..2_000_000).map(|i| (i as f32 - 1_000_000.0) / 977.0)) {
+            assert_eq!(super::super::texture::floor_i32(x), x.floor() as i32, "{x}");
+        }
+    }
+
+    #[test]
+    fn fast_paths_match_the_plain_rasteriser() {
+        for setup in 0..7 {
+            let (plain, n) = scene(true, setup);
+            let (fast, m) = scene(false, setup);
+            assert_eq!(n, m, "setup {setup}: pixel counts");
+            assert!(n > 100_000, "setup {setup}: the scene draws ({n} pixels)");
+            let diff = plain.iter().zip(&fast).position(|(a, b)| a != b);
+            assert_eq!(diff, None, "setup {setup}: first differing VRAM byte");
+        }
+    }
 }

@@ -9,6 +9,7 @@
 //! CLUT. Lists run synchronously: [`Ge::run`] executes from a PC to END or to the stall address
 //! and reports why it stopped; time does not pass while the GE draws (COMPAT).
 
+mod fast;
 mod patch;
 mod raster;
 mod texture;
@@ -189,18 +190,23 @@ pub struct Ge {
     pub clut: [u8; 1024],
     /// The CLUT decoded to RGBA for the format in `clut_rgba_fmt` (u32::MAX: stale), indexed
     /// like the hardware's lookup (up to 0x1FF; 32-bit entries repeat every 256).
-    clut_rgba: Box<[[u8; 4]; 512]>,
+    pub(super) clut_rgba: Box<[[u8; 4]; 512]>,
     clut_rgba_fmt: u32,
     /// The vertex buffer PRIM reuses.
     verts: Vec<vertex::ClipV>,
+    /// A sprite's per-column u, reused.
+    span_u: Vec<f32>,
+    /// Draw with the plain rasteriser: every pixel of a triangle's bounding box tested, clears
+    /// and texels taken one pixel at a time. The reference the fast paths must match exactly.
+    pub plain: bool,
     /// Counters for --stats: commands, primitives, pixels written.
     pub commands: u64,
     pub prims: u64,
     pub pixels: u64,
     /// The current primitive's texture level of detail (log2 texels per pixel).
-    lod: f32,
+    pub(super) lod: f32,
     /// Its eye distance (w), for slope-mode LOD.
-    lod_w: f32,
+    pub(super) lod_w: f32,
     /// When set, every command run is logged here (`pc: cmd arg`), for --ge-trace.
     pub trace: Option<Vec<String>>,
 }
@@ -248,6 +254,8 @@ impl Default for Ge {
             clut_rgba: Box::new([[0; 4]; 512]),
             clut_rgba_fmt: u32::MAX,
             verts: Vec::new(),
+            span_u: Vec::new(),
+            plain: false,
             commands: 0,
             prims: 0,
             pixels: 0,
