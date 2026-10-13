@@ -157,6 +157,50 @@ pub fn run_test_program(path: &Path, max_frames: u32) -> anyhow::Result<(Psp, Op
     Ok((psp, s))
 }
 
+/// A page a program announced and showed: its number, the golden hash and the picture.
+pub struct Page {
+    pub number: u32,
+    pub hash: u64,
+    pub rgba: Vec<u8>,
+}
+
+/// Runs a program that draws pages and prints "<suite>: page N shown" after showing each one,
+/// and captures every page `settle` frames after its line appears (the program holds each page
+/// for longer than that). Stops at the summary line, an exit, or `max_frames`.
+pub fn capture_pages(path: &Path, suite: &str, settle: u32, max_frames: u32) -> anyhow::Result<(Psp, Vec<Page>)> {
+    let mut psp = open(path)?;
+    let mut pages = Vec::new();
+    let mut frame = 0;
+    while frame < max_frames && psp.exit().is_none() {
+        let next = format!("{suite}: page {} shown", pages.len());
+        if psp.tty().lines().any(|l| l == next) {
+            for _ in 0..settle {
+                psp.run_frame();
+                frame += 1;
+            }
+            pages.push(Page { number: pages.len() as u32, hash: frame_hash(&psp), rgba: psp.picture() });
+            continue;
+        }
+        if summary(psp.tty()).is_some() {
+            break;
+        }
+        psp.run_frame();
+        frame += 1;
+    }
+    Ok((psp, pages))
+}
+
+/// Writes RGBA pixels (480x272) as an RGB PNG.
+pub fn write_rgba_png(rgba: &[u8], path: &Path) -> anyhow::Result<()> {
+    let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let file = std::io::BufWriter::new(std::fs::File::create(path)?);
+    let mut enc = png::Encoder::new(file, WIDTH as u32, HEIGHT as u32);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header()?.write_image_data(&rgb)?;
+    Ok(())
+}
+
 /// An input script: buttons held from frame `at` (0-based) for `frames` frames; with
 /// `every = N` the step repeats every N frames until frame `until` (exclusive).
 ///

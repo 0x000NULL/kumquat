@@ -113,3 +113,51 @@ fn bench_checksum() {
 fn kernel() {
     check("kernel", 30);
 }
+
+/// The M3 gate's own program: five pages of GE features (tests/roms/gu), self-checked by pixel
+/// readback where the answer is exact.
+#[test]
+fn gu() {
+    check("gu", 120);
+}
+
+/// Each page of gu.pbp against its golden in tests/roms/gu/expected.txt ("page N <xxh3>"),
+/// pinned only after the contact sheet is reviewed. KUMQUAT_PAGES_OUT=<dir> writes
+/// the pages as gu-N.png for that review.
+#[test]
+fn gu_pages() {
+    let path = kumquat_test::own_roms().join("gu.pbp");
+    let (psp, pages) = kumquat_test::capture_pages(&path, "gu", 2, 120).unwrap();
+    assert_eq!(
+        pages.len(),
+        5,
+        "gu showed {} pages
+{}",
+        pages.len(),
+        psp.tty()
+    );
+    if let Some(dir) = std::env::var_os("KUMQUAT_PAGES_OUT") {
+        for p in &pages {
+            kumquat_test::write_rgba_png(&p.rgba, &Path::new(&dir).join(format!("gu-{}.png", p.number))).unwrap();
+        }
+    }
+    let got: Vec<String> = pages.iter().map(|p| format!("page {} {:016x}", p.number, p.hash)).collect();
+    let expected = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/roms/gu/expected.txt");
+    match std::fs::read_to_string(&expected) {
+        Ok(want) => assert_eq!(got, want.lines().map(str::to_string).collect::<Vec<_>>(), "gu pages differ from the goldens"),
+        // Not pinned yet: every page must at least differ from the others.
+        Err(_) => {
+            let mut hashes: Vec<u64> = pages.iter().map(|p| p.hash).collect();
+            hashes.dedup();
+            assert_eq!(hashes.len(), 5, "{got:?}");
+            eprintln!(
+                "gu goldens not pinned yet:
+{}",
+                got.join(
+                    "
+"
+                )
+            );
+        }
+    }
+}

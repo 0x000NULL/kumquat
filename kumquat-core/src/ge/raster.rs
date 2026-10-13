@@ -255,6 +255,20 @@ impl Ge {
             self.lod = if ta > 0.0 { 0.5 * (ta / area).log2() } else { 0.0 };
             self.lod_w = 3.0 / (v[0].q + v[1].q + v[2].q);
         }
+        // Mipmapped textures in auto mode choose their level per pixel, from the screen-space
+        // derivatives of the perspective-correct u and v: the plane gradients of uq, vq and q.
+        let per_pixel = pipe.tex.as_ref().is_some_and(|t| t.min_filter & 4 != 0 && t.max_level > 0 && t.level_mode == 0);
+        let grad = |f: &dyn Fn(&Sv) -> f32| {
+            // d(edge_i)/dx and /dy of the edge opposite vertex i, over the area.
+            let e = [(&v[1], &v[2]), (&v[2], &v[0]), (&v[0], &v[1])];
+            let (mut gx, mut gy) = (0.0, 0.0);
+            for (i, (a, b)) in e.iter().enumerate() {
+                gx += -(b.y - a.y) / area * f(&v[i]);
+                gy += (b.x - a.x) / area * f(&v[i]);
+            }
+            (gx, gy)
+        };
+        let (uqd, vqd, qd) = if per_pixel { (grad(&|p| p.uq), grad(&|p| p.vq), grad(&|p| p.q)) } else { Default::default() };
         let flat = pipe.flat.then_some(flat_color);
         for y in min_y..max_y {
             let fy = y as f32;
@@ -271,6 +285,13 @@ impl Ge {
                 let (u, tv) = (interp(&|p| p.uq) / q, interp(&|p| p.vq) / q);
                 let color = flat.unwrap_or_else(|| [0, 1, 2, 3].map(|i| interp(&|p| p.cq[i]) / q));
                 let fog = interp(&|p| p.fq) / q;
+                if per_pixel {
+                    // d(A/Q) = (dA - (A/Q) dQ) / Q.
+                    let (ux, uy) = ((uqd.0 - u * qd.0) / q, (uqd.1 - u * qd.1) / q);
+                    let (vx, vy) = ((vqd.0 - tv * qd.0) / q, (vqd.1 - tv * qd.1) / q);
+                    let rho2 = (ux * ux + vx * vx).max(uy * uy + vy * vy);
+                    self.lod = if rho2 > 0.0 { 0.5 * rho2.log2() } else { 0.0 };
+                }
                 self.fragment(mem, pipe, x, y, z, color, u, tv, fog);
             }
         }

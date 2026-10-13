@@ -7,6 +7,8 @@ d5a0fb8c7aecfa95fb14e15de726d4476f46d3cb  cpu/Makefile
 a5492fc9964618b985a35bcda8e66ae6e6335d34  cpu/main.c
 4305fbc3e0059b633c19807b5ad564f7b879870c  fpu/Makefile
 b74a66b85f6faa3fa29bec25d6d46c9d4141f024  fpu/main.c
+282db64ba7fabd6b58b3d8fc9904c4fcffbb5593  gu/Makefile
+661a18bd13c49a3860315f88fd30b8643100f605  gu/main.c
 be95dc6853ba14a1f5a002ee3a9e148195b16b81  hello/Makefile
 4ea41b66c1162593c25edf1a1e691986394d29ea  hello/main.c
 a8c5dd57fbc918a8b46564c2b14ffef5b9887f76  kernel/Makefile
@@ -14,5 +16,6 @@ afa7c0ecd0732be6c630aac4bc7df363718de471  kernel/main.c
 26aaf9726ebe801cb1f81a065ee4bd7b32e9a5e7  bin/bench.pbp
 4202ce3cc084019ac3b48ac41f6fb0432c737b18  bin/cpu.pbp
 51f629d677eb20e5746f60b0b67d69f217a7a1a1  bin/fpu.pbp
+e7d3d7ca4c38ca2d2e503ef08514c471623fa449  bin/gu.pbp
 c5cc5b14def84e834b82aa4d7b7c3300b7dbc42e  bin/hello.pbp
 00fb0060e23902b207962cc1bbace820c30d21dd  bin/kernel.pbp
