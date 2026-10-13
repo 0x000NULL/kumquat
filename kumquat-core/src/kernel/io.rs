@@ -31,7 +31,7 @@ const O_TRUNC: u32 = 0x0400;
 const O_EXCL: u32 = 0x0800;
 
 pub enum Open {
-    Umd { entry: Entry, pos: u64 },
+    Umd { entry: Entry, pos: u64, path: String },
     Ms { file: fs::File, path: PathBuf },
     UmdDir { entries: Vec<Entry>, next: usize },
     MsDir { entries: Vec<(String, fs::Metadata)>, next: usize },
@@ -163,7 +163,7 @@ fn sceIoOpen(c: &mut Ctx) {
                 Err(ERRNO_READ_ONLY)
             } else {
                 match io.umd.as_mut().and_then(|u| u.find(&p)) {
-                    Some(e) if !e.dir => Ok(Open::Umd { entry: e, pos: 0 }),
+                    Some(e) if !e.dir => Ok(Open::Umd { entry: e, pos: 0, path: path.clone() }),
                     Some(_) => Err(ERRNO_IS_DIRECTORY),
                     None => Err(ERRNO_FILE_NOT_FOUND),
                 }
@@ -222,7 +222,7 @@ fn sceIoRead(c: &mut Ctx) {
     let Some(dst) = c.mem.slice_mut(buf) else { return c.ret(ERRNO_INVALID_ARGUMENT) };
     let size = size.min(dst.len());
     let n = match o {
-        Open::Umd { entry, pos } => {
+        Open::Umd { entry, pos, .. } => {
             let n = c.k.io.umd.as_mut().map_or(0, |u| u.read(entry, *pos, &mut dst[..size]));
             *pos += n as u64;
             n
@@ -263,7 +263,7 @@ fn sceIoWrite(c: &mut Ctx) {
 fn seek(c: &mut Ctx, fd: u32, off: i64, whence: u32) -> Result<u64, u32> {
     let o = c.k.io.fds.get_mut(&fd).ok_or(ERRNO_INVALID_FILE_DESCRIPTOR)?;
     match o {
-        Open::Umd { entry, pos } => {
+        Open::Umd { entry, pos, .. } => {
             let base = match whence {
                 0 => 0,
                 1 => *pos as i64,
@@ -585,5 +585,33 @@ mod tests {
             format("%d|%5d|%-4x|%04X|%s|%.3s|%c%%", &[(-5i32) as u32, 42, 0xab, 0xbe, 0x0880_0000, 0x0880_0000, b'!' as u32], &mem),
             "-5|   42|ab  |00BE|kumquat|kum|!%"
         );
+    }
+}
+
+/// The whole of the file at `path` (UMD or memory stick), for the module loader.
+pub fn read_whole(c: &mut Ctx, path: &str) -> Option<Vec<u8>> {
+    match c.k.io.resolve(path)? {
+        Dev::Umd(rest) => c.k.io.umd.as_mut()?.read_file(&rest),
+        Dev::Ms(rest) => fs::read(c.k.io.ms_path(&rest)?).ok(),
+    }
+}
+
+/// The rest of open file `fd` from its position, and the path it was opened by.
+pub fn read_fd_rest(c: &mut Ctx, fd: u32) -> Option<(String, Vec<u8>)> {
+    let io = &mut c.k.io;
+    match io.fds.get_mut(&fd)? {
+        Open::Umd { entry, pos, path } => {
+            let mut v = vec![0u8; (entry.size as u64).saturating_sub(*pos) as usize];
+            let n = io.umd.as_mut()?.read(entry, *pos, &mut v);
+            v.truncate(n);
+            *pos += n as u64;
+            Some((path.clone(), v))
+        }
+        Open::Ms { file, path } => {
+            let mut v = Vec::new();
+            file.read_to_end(&mut v).ok()?;
+            Some((path.to_string_lossy().into_owned(), v))
+        }
+        _ => None,
     }
 }

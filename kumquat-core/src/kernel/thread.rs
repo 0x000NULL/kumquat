@@ -45,8 +45,27 @@ pub enum Wait {
     Sleep,
     Vblank,
     ThreadEnd(u32),
-    Sema { uid: u32, count: i32 },
-    LwMutex { workarea: u32, count: i32 },
+    Sema {
+        uid: u32,
+        count: i32,
+    },
+    LwMutex {
+        workarea: u32,
+        count: i32,
+    },
+    /// sceUmdWaitDriveStat: until the drive state has any of these bits.
+    UmdStat(u32),
+    /// An audio channel's previous buffer is still playing.
+    Audio,
+    /// sceCtrlReadBuffer: the next sample.
+    Ctrl,
+    /// sceKernelStartModule: until the module_start thread ends; then `*status` gets its result
+    /// and the caller gets the module's uid.
+    ModuleStart {
+        thread: u32,
+        module: u32,
+        status: u32,
+    },
 }
 
 impl Wait {
@@ -59,7 +78,10 @@ impl Wait {
             Wait::Sema { .. } => 3,
             Wait::ThreadEnd(_) => 9,
             Wait::LwMutex { .. } => 13,
-            Wait::Vblank => 20,
+            Wait::Vblank | Wait::Ctrl => 20,
+            Wait::UmdStat(_) => 21,
+            Wait::Audio => 22,
+            Wait::ModuleStart { .. } => 9,
         }
     }
 }
@@ -117,6 +139,22 @@ pub struct Thread {
     pub ctx: ThreadCtx,
     pub exit_status: u32,
     pub wakeups: u32,
+    /// The thread waits in a *CB call: notified callbacks run on it.
+    pub cb_wait: bool,
+    /// What a running callback interrupted, innermost last.
+    pub saved: Vec<Saved>,
+}
+
+/// A thread's state while one of its callbacks runs.
+#[derive(Clone, Debug)]
+pub struct Saved {
+    pub ctx: ThreadCtx,
+    pub status: Status,
+    pub wait: Wait,
+    pub deadline: Option<u64>,
+    pub timeout_ptr: u32,
+    pub cb_wait: bool,
+    pub cbid: u32,
 }
 
 #[derive(Default)]
@@ -151,6 +189,7 @@ impl Threads {
             t.status = Status::Ready;
             t.wait = Wait::None;
             t.deadline = None;
+            t.cb_wait = false;
             t.seq = s;
         }
     }
@@ -192,11 +231,13 @@ impl Threads {
             .list
             .iter()
             .filter(|t| t.status == Status::Waiting && t.deadline.is_some_and(|d| d <= now))
-            .map(|t| (t.uid, t.wait == Wait::Delay, t.timeout_ptr))
+            .map(|t| (t.uid, matches!(t.wait, Wait::Delay | Wait::Audio), t.timeout_ptr))
             .collect();
         for (uid, delay, ptr) in due {
             if delay {
-                self.wake(uid, 0);
+                // A delay (or an audio buffer's wait) ending is success: v0 was set when the
+                // wait began.
+                self.ready(uid);
             } else {
                 if ptr != 0 {
                     mem.write32(ptr, 0);
@@ -219,6 +260,18 @@ impl Threads {
 pub enum Object {
     Sema(Sema),
     LwMutex(LwMutex),
+    Callback(Callback),
+}
+
+#[derive(Clone, Debug)]
+pub struct Callback {
+    pub name: String,
+    pub thread: u32,
+    pub func: u32,
+    pub common: u32,
+    pub gp: u32,
+    pub count: u32,
+    pub arg: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -256,9 +309,157 @@ pub fn wait_until(c: &mut Ctx, w: Wait, deadline: Option<u64>, timeout_ptr: u32)
         t.wait = w;
         t.deadline = deadline;
         t.timeout_ptr = timeout_ptr;
+        t.cb_wait = false;
         t.seq = s;
     }
     c.k.resched = true;
+}
+
+/// A wait in a *CB call: like [`wait`], but notified callbacks run on the thread meanwhile
+/// (and any already pending run first).
+pub fn wait_cb(c: &mut Ctx, w: Wait, timeout_ptr: u32) {
+    let deadline = if timeout_ptr != 0 { Some(c.k.now + c.mem.read32(timeout_ptr) as u64 * 1_000_000) } else { None };
+    wait_until_cb(c, w, deadline, timeout_ptr);
+}
+
+pub fn wait_until_cb(c: &mut Ctx, w: Wait, deadline: Option<u64>, timeout_ptr: u32) {
+    wait_until(c, w, deadline, timeout_ptr);
+    let Some(cur) = c.k.threads.current else { return };
+    if let Some(t) = c.k.threads.get_mut(cur) {
+        t.cb_wait = true;
+    }
+    dispatch(c, cur);
+}
+
+/// The first callback of `thread` with notifications pending.
+fn pending(c: &Ctx, thread: u32) -> Option<u32> {
+    c.k.objects.iter().find_map(|(&uid, o)| match o {
+        Object::Callback(cb) if cb.thread == thread && cb.count > 0 => Some(uid),
+        _ => None,
+    })
+}
+
+/// Runs `thread`'s first pending callback on it. The caller makes sure the thread may take one
+/// now: it waits in a *CB call, or it is current in sceKernelCheckCallback. Returns false if
+/// none was pending.
+pub fn dispatch(c: &mut Ctx, thread: u32) -> bool {
+    let Some(cbid) = pending(c, thread) else { return false };
+    let Some(Object::Callback(cb)) = c.k.objects.get_mut(&cbid) else { return false };
+    let (func, gp, args) = (cb.func, cb.gp, [cb.count, cb.arg, cb.common]);
+    cb.count = 0;
+    cb.arg = 0;
+    let current = c.k.threads.current == Some(thread);
+    let s = c.k.threads.next_seq();
+    let Some(t) = c.k.threads.get_mut(thread) else { return false };
+    if current {
+        t.ctx.save(c.cpu);
+    }
+    t.saved.push(Saved {
+        ctx: t.ctx.clone(),
+        status: t.status,
+        wait: t.wait.clone(),
+        deadline: t.deadline,
+        timeout_ptr: t.timeout_ptr,
+        cb_wait: t.cb_wait,
+        cbid,
+    });
+    let mut ctx = t.ctx.clone();
+    ctx.r[reg::A0] = args[0];
+    ctx.r[reg::A1] = args[1];
+    ctx.r[reg::A2] = args[2];
+    ctx.r[reg::GP] = gp;
+    // Room below the interrupted frame, as an interrupt handler would leave.
+    ctx.r[reg::SP] = (ctx.r[reg::SP] - 0x100) & !0xF;
+    ctx.r[reg::RA] = super::CALLBACK_RETURN_ADDR;
+    ctx.pc = func;
+    ctx.next_pc = func.wrapping_add(4);
+    t.ctx = ctx;
+    t.wait = Wait::None;
+    t.deadline = None;
+    t.cb_wait = false;
+    if current {
+        t.status = Status::Running;
+        t.ctx.load(c.cpu);
+    } else {
+        t.status = Status::Ready;
+        t.seq = s;
+    }
+    c.k.resched = true;
+    true
+}
+
+/// A callback returned (the trampoline, on its thread): a non-zero result deletes it. Then the
+/// next pending callback runs, or the thread goes back to what the callback interrupted.
+pub fn callback_return(c: &mut Ctx) {
+    let Some(cur) = c.k.threads.current else { return };
+    let result = c.cpu.r[reg::V0];
+    let Some(s) = c.k.threads.get_mut(cur).and_then(|t| t.saved.pop()) else {
+        c.k.exit = Some(super::Exit::Kernel("callback return with nothing saved".into()));
+        return;
+    };
+    if result != 0 {
+        c.k.objects.remove(&s.cbid);
+    }
+    let t = c.k.threads.get_mut(cur).unwrap();
+    t.ctx = s.ctx.clone();
+    t.ctx.load(c.cpu);
+    t.status = if s.status == Status::Waiting { Status::Waiting } else { Status::Running };
+    t.wait = s.wait.clone();
+    t.deadline = s.deadline;
+    t.timeout_ptr = s.timeout_ptr;
+    t.cb_wait = s.cb_wait;
+    if dispatch(c, cur) || s.status != Status::Waiting {
+        return;
+    }
+    // Back in the wait: it may have been satisfied while the callback ran.
+    c.k.resched = true;
+    let resume = |c: &mut Ctx, r: u32| {
+        c.k.threads.wake(cur, r);
+        c.cpu.r[reg::V0] = r;
+        if let Some(t) = c.k.threads.get_mut(cur) {
+            t.status = Status::Running;
+        }
+    };
+    if s.deadline.is_some_and(|d| d <= c.k.now) {
+        if s.wait == Wait::Delay {
+            return resume(c, 0);
+        }
+        if s.timeout_ptr != 0 {
+            c.mem.write32(s.timeout_ptr, 0);
+        }
+        return resume(c, WAIT_TIMEOUT);
+    }
+    match s.wait {
+        Wait::Sema { uid, .. } => sema_wake(c, uid),
+        Wait::UmdStat(bits) if c.k.umd_stat & bits != 0 => resume(c, 0),
+        _ => {}
+    }
+}
+
+/// Wakes threads waiting on the UMD drive state after it changes.
+pub fn umd_changed(c: &mut Ctx) {
+    let stat = c.k.umd_stat;
+    for w in c.k.threads.waiters(|w| matches!(w, Wait::UmdStat(b) if stat & b != 0)) {
+        c.k.threads.wake(w, 0);
+        c.k.resched = true;
+    }
+}
+
+/// Notifies callback `cbid` with `arg` (the count goes up; the argument is the latest). False if
+/// there is no such callback.
+pub fn notify(c: &mut Ctx, cbid: u32, arg: u32) -> bool {
+    let thread = match c.k.objects.get_mut(&cbid) {
+        Some(Object::Callback(cb)) => {
+            cb.count += 1;
+            cb.arg = arg;
+            cb.thread
+        }
+        _ => return false,
+    };
+    if c.k.threads.get(thread).is_some_and(|t| t.status == Status::Waiting && t.cb_wait) {
+        dispatch(c, thread);
+    }
+    true
 }
 
 /// Creates a thread (shared by sceKernelCreateThread and the module loader).
@@ -300,6 +501,8 @@ pub fn create(c: &mut Ctx, name: &str, entry: u32, priority: u32, stack_size: u3
         ctx: ThreadCtx::default(),
         exit_status: 0,
         wakeups: 0,
+        cb_wait: false,
+        saved: Vec::new(),
     });
     Ok(uid)
 }
@@ -350,6 +553,14 @@ fn end_thread(c: &mut Ctx, uid: u32, status: u32, delete: bool) {
     }
     for w in c.k.threads.waiters(|w| *w == Wait::ThreadEnd(uid)) {
         c.k.threads.wake(w, status);
+    }
+    for w in c.k.threads.waiters(|w| matches!(w, Wait::ModuleStart { thread, .. } if *thread == uid)) {
+        if let Some(Wait::ModuleStart { module, status: p, .. }) = c.k.threads.get(w).map(|t| t.wait.clone()) {
+            if p != 0 {
+                c.mem.write32(p, status);
+            }
+            c.k.threads.wake(w, module);
+        }
     }
     if delete {
         delete_thread(c, uid);
@@ -403,6 +614,13 @@ pub static THREADMAN: Library = Library {
         func!(sceKernelGetSystemTimeLow, 0),
         func!(sceKernelGetSystemTimeWide, 0),
         func!(sceKernelGetSystemTime, 1),
+        func!(sceKernelCreateCallback, 3),
+        func!(sceKernelDeleteCallback, 1),
+        func!(sceKernelNotifyCallback, 2),
+        func!(sceKernelCancelCallback, 1),
+        func!(sceKernelGetCallbackCount, 1),
+        func!(sceKernelCheckCallback, 0),
+        func!(sceKernelReferCallbackStatus, 2),
     ],
 };
 
@@ -550,36 +768,49 @@ fn sceKernelGetThreadExitStatus(c: &mut Ctx) {
     c.ret(v);
 }
 
-fn sceKernelWaitThreadEnd(c: &mut Ctx) {
+/// [`wait`] or [`wait_cb`].
+fn wait_maybe_cb(c: &mut Ctx, cb: bool, w: Wait, timeout_ptr: u32) {
+    if cb { wait_cb(c, w, timeout_ptr) } else { wait(c, w, timeout_ptr) }
+}
+
+fn wait_thread_end(c: &mut Ctx, cb: bool) {
     let (uid, timeout) = (c.arg(0), c.arg(1));
     match c.k.threads.get(uid).map(|t| (t.status, t.exit_status)) {
         None => c.ret(UNKNOWN_THID),
         Some((Status::Dormant, st)) => c.ret(st),
-        Some(_) => wait(c, Wait::ThreadEnd(uid), timeout),
+        Some(_) => wait_maybe_cb(c, cb, Wait::ThreadEnd(uid), timeout),
     }
 }
 
-fn sceKernelWaitThreadEndCB(c: &mut Ctx) {
-    sceKernelWaitThreadEnd(c)
+fn sceKernelWaitThreadEnd(c: &mut Ctx) {
+    wait_thread_end(c, false)
 }
 
-fn delay(c: &mut Ctx) {
+fn sceKernelWaitThreadEndCB(c: &mut Ctx) {
+    wait_thread_end(c, true)
+}
+
+fn delay(c: &mut Ctx, cb: bool) {
     // Hardware rounds very short delays up; take at least the scheduler's tick, 200 us.
     let us = (c.arg(0) as u64).max(200);
     let deadline = c.k.now + us * 1_000_000;
     c.ret(0);
-    wait_until(c, Wait::Delay, Some(deadline), 0);
+    if cb {
+        wait_until_cb(c, Wait::Delay, Some(deadline), 0);
+    } else {
+        wait_until(c, Wait::Delay, Some(deadline), 0);
+    }
 }
 
 fn sceKernelDelayThread(c: &mut Ctx) {
-    delay(c)
+    delay(c, false)
 }
 
 fn sceKernelDelayThreadCB(c: &mut Ctx) {
-    delay(c)
+    delay(c, true)
 }
 
-fn sleep(c: &mut Ctx) {
+fn sleep(c: &mut Ctx, cb: bool) {
     let Some(cur) = c.k.threads.current else { return c.ret(0) };
     c.ret(0);
     if let Some(t) = c.k.threads.get_mut(cur)
@@ -588,15 +819,87 @@ fn sleep(c: &mut Ctx) {
         t.wakeups -= 1;
         return;
     }
-    wait_until(c, Wait::Sleep, None, 0);
+    wait_maybe_cb(c, cb, Wait::Sleep, 0);
 }
 
 fn sceKernelSleepThread(c: &mut Ctx) {
-    sleep(c)
+    sleep(c, false)
 }
 
 fn sceKernelSleepThreadCB(c: &mut Ctx) {
-    sleep(c)
+    sleep(c, true)
+}
+
+fn sceKernelCreateCallback(c: &mut Ctx) {
+    let name = c.str_arg(0);
+    let (func, common) = (c.arg(1), c.arg(2));
+    let Some(thread) = c.k.threads.current else { return c.ret(ILLEGAL_CONTEXT) };
+    let gp = c.cpu.r[reg::GP];
+    let uid = c.k.new_uid();
+    c.k.objects.insert(uid, Object::Callback(Callback { name, thread, func, common, gp, count: 0, arg: 0 }));
+    c.ret(uid);
+}
+
+fn sceKernelDeleteCallback(c: &mut Ctx) {
+    let uid = c.arg(0);
+    match c.k.objects.get(&uid) {
+        Some(Object::Callback(_)) => {
+            c.k.objects.remove(&uid);
+            c.ret(0)
+        }
+        _ => c.ret(UNKNOWN_CBID),
+    }
+}
+
+fn sceKernelNotifyCallback(c: &mut Ctx) {
+    let (uid, arg) = (c.arg(0), c.arg(1));
+    let ok = notify(c, uid, arg);
+    c.ret(if ok { 0 } else { UNKNOWN_CBID });
+}
+
+fn sceKernelCancelCallback(c: &mut Ctx) {
+    let uid = c.arg(0);
+    match c.k.objects.get_mut(&uid) {
+        Some(Object::Callback(cb)) => {
+            cb.count = 0;
+            cb.arg = 0;
+            c.ret(0)
+        }
+        _ => c.ret(UNKNOWN_CBID),
+    }
+}
+
+fn sceKernelGetCallbackCount(c: &mut Ctx) {
+    let v = match c.k.objects.get(&c.arg(0)) {
+        Some(Object::Callback(cb)) => cb.count,
+        _ => UNKNOWN_CBID,
+    };
+    c.ret(v);
+}
+
+/// Runs the current thread's pending callbacks now; returns 1 if any ran, else 0.
+fn sceKernelCheckCallback(c: &mut Ctx) {
+    let Some(cur) = c.k.threads.current else { return c.ret(0) };
+    // The value the thread sees when every callback has run (set before dispatch saves it).
+    let any = pending(c, cur).is_some();
+    c.ret(any as u32);
+    dispatch(c, cur);
+}
+
+fn sceKernelReferCallbackStatus(c: &mut Ctx) {
+    let (uid, p) = (c.arg(0), c.arg(1));
+    let Some(Object::Callback(cb)) = c.k.objects.get(&uid).cloned() else { return c.ret(UNKNOWN_CBID) };
+    // SceKernelCallbackInfo: size, name[32], threadId, callback, common, notifyCount, notifyArg.
+    let size = c.mem.read32(p).min(56) as usize;
+    let mut b = [0u8; 56];
+    b[0..4].copy_from_slice(&(size as u32).to_le_bytes());
+    let n = cb.name.as_bytes();
+    b[4..4 + n.len().min(31)].copy_from_slice(&n[..n.len().min(31)]);
+    for (o, v) in [(36, cb.thread), (40, cb.func), (44, cb.common), (48, cb.count), (52, cb.arg)] {
+        b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    c.mem.write_bytes(p, &b[..size]);
+    c.ret(0);
 }
 
 fn sceKernelWakeupThread(c: &mut Ctx) {
@@ -687,7 +990,7 @@ fn sceKernelSignalSema(c: &mut Ctx) {
     c.ret(0);
 }
 
-fn wait_sema(c: &mut Ctx) {
+fn wait_sema(c: &mut Ctx, cb: bool) {
     let (uid, n, timeout) = (c.arg(0), c.arg(1) as i32, c.arg(2));
     let Some(s) = sema(c, uid) else { return c.ret(UNKNOWN_SEMID) };
     if n <= 0 || n > s.max {
@@ -700,15 +1003,15 @@ fn wait_sema(c: &mut Ctx) {
         return c.ret(0);
     }
     c.ret(0);
-    wait(c, Wait::Sema { uid, count: n }, timeout);
+    wait_maybe_cb(c, cb, Wait::Sema { uid, count: n }, timeout);
 }
 
 fn sceKernelWaitSema(c: &mut Ctx) {
-    wait_sema(c)
+    wait_sema(c, false)
 }
 
 fn sceKernelWaitSemaCB(c: &mut Ctx) {
-    wait_sema(c)
+    wait_sema(c, true)
 }
 
 fn sceKernelPollSema(c: &mut Ctx) {
@@ -815,7 +1118,7 @@ fn lw_try(c: &mut Ctx, work: u32, n: i32) -> Result<(), Option<u32>> {
     Err(None)
 }
 
-fn lock_lw(c: &mut Ctx) {
+fn lock_lw(c: &mut Ctx, cb: bool) {
     let (work, n, timeout) = (c.arg(0), c.arg(1) as i32, c.arg(2));
     if lw_check(c, work).is_none() {
         return c.ret(LWMUTEX_NOT_FOUND);
@@ -827,17 +1130,17 @@ fn lock_lw(c: &mut Ctx) {
             let w = c.mem.read32(work + LW_WAITERS);
             c.mem.write32(work + LW_WAITERS, w + 1);
             c.ret(0);
-            wait(c, Wait::LwMutex { workarea: work, count: n }, timeout);
+            wait_maybe_cb(c, cb, Wait::LwMutex { workarea: work, count: n }, timeout);
         }
     }
 }
 
 fn sceKernelLockLwMutex(c: &mut Ctx) {
-    lock_lw(c)
+    lock_lw(c, false)
 }
 
 fn sceKernelLockLwMutexCB(c: &mut Ctx) {
-    lock_lw(c)
+    lock_lw(c, true)
 }
 
 fn sceKernelTryLockLwMutex(c: &mut Ctx) {

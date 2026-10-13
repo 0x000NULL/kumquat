@@ -225,3 +225,40 @@ fn scePowerUnlock(c: &mut Ctx) {
 fn scePowerTick(c: &mut Ctx) {
     c.ret(0);
 }
+
+/// Kernel_Library: interrupt suspension. No guest interrupt handlers run (the HLE kernel owns
+/// the hardware), so suspending only records the flag the matching resume restores.
+pub static KERNEL_LIBRARY: Library = Library {
+    name: "Kernel_Library",
+    funcs: &[
+        func!(sceKernelCpuSuspendIntr, 0),
+        func!(sceKernelCpuResumeIntr, 1),
+        func!(sceKernelCpuResumeIntrWithSync, 1),
+        func!(sceKernelIsCpuIntrEnable, 0),
+        func!(sceKernelIsCpuIntrSuspended, 1),
+    ],
+};
+
+fn sceKernelCpuSuspendIntr(c: &mut Ctx) {
+    let was = c.k.intr_enabled as u32;
+    c.k.intr_enabled = false;
+    c.ret(was);
+}
+
+fn sceKernelCpuResumeIntr(c: &mut Ctx) {
+    c.k.intr_enabled = c.arg(0) != 0;
+    c.ret(0);
+}
+
+fn sceKernelCpuResumeIntrWithSync(c: &mut Ctx) {
+    sceKernelCpuResumeIntr(c)
+}
+
+fn sceKernelIsCpuIntrEnable(c: &mut Ctx) {
+    let v = c.k.intr_enabled as u32;
+    c.ret(v);
+}
+
+fn sceKernelIsCpuIntrSuspended(c: &mut Ctx) {
+    c.ret((c.arg(0) == 0) as u32);
+}

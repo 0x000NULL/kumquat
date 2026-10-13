@@ -14,14 +14,18 @@
 //! the run loop jumps straight to the next event, so a thread waiting on vblank or a semaphore
 //! costs no emulated instructions.
 
+pub mod audio;
+pub mod ctrl;
 pub mod display;
 pub mod errors;
 pub mod io;
 pub mod loader;
 pub mod misc;
+pub mod modmgr;
 pub mod nid;
 pub mod sysmem;
 pub mod thread;
+pub mod umd;
 
 use crate::cpu::{Cpu, Fault, reg};
 use crate::mem::Memory;
@@ -33,10 +37,13 @@ pub const IMPORT_BASE: u32 = 0x1000;
 pub const INTERNAL_BASE: u32 = 0xF_0000;
 /// A thread's entry returned (its return address points here).
 pub const SYS_THREAD_RETURN: u32 = INTERNAL_BASE;
+/// A callback returned.
+pub const SYS_CALLBACK_RETURN: u32 = INTERNAL_BASE + 1;
 
-/// The kernel's own code page in kernel RAM: trampolines user code returns into.
+/// The kernel's own code page in kernel RAM: trampolines user code returns into (8 bytes each).
 pub const TRAMPOLINES: u32 = 0x0800_0000;
 pub const THREAD_RETURN_ADDR: u32 = TRAMPOLINES;
+pub const CALLBACK_RETURN_ADDR: u32 = TRAMPOLINES + 8;
 
 /// One HLE function: its SDK name (its NID is computed from it), how many arguments a trace
 /// prints, and the Rust that runs it.
@@ -71,6 +78,12 @@ static LIBRARIES: &[&Library] = &[
     &misc::UTILS,
     &misc::UTILITY,
     &misc::POWER,
+    &misc::KERNEL_LIBRARY,
+    &umd::UMD,
+    &modmgr::MODMGR,
+    &audio::AUDIO,
+    &audio::SAS,
+    &ctrl::CTRL,
 ];
 
 /// Every library Kumquat implements.
@@ -165,8 +178,16 @@ pub struct Kernel {
     /// Vblanks so far, and when the next one is.
     pub vblanks: u64,
     pub next_vblank: u64,
+    /// The pad as the frontend or an input script holds it now (sceCtrl's bits), and the nub.
     pub buttons: u32,
     pub analog: (u8, u8),
+    pub ctrl: ctrl::Ctrl,
+    /// The UMD drive's state (sceUmdGetDriveStat bits) and its registered callback.
+    pub umd_stat: u32,
+    pub umd_callback: Option<u32>,
+    /// sceKernelCpuSuspendIntr's flag (no guest interrupts run, so it is only bookkeeping).
+    pub intr_enabled: bool,
+    pub audio: audio::Audio,
 }
 
 /// A vblank every 1/59.94 s.
@@ -211,6 +232,11 @@ impl Kernel {
             next_vblank: VBLANK_PS,
             buttons: 0,
             analog: (128, 128),
+            ctrl: ctrl::Ctrl::default(),
+            umd_stat: umd::STAT_PRESENT | umd::STAT_INITED,
+            umd_callback: None,
+            intr_enabled: true,
+            audio: audio::Audio::default(),
         };
         k.set_cpu_clock(222);
         k
@@ -239,6 +265,8 @@ impl Kernel {
         let syscall = |code: u32| (code << 6) | 0x0C;
         mem.write32(THREAD_RETURN_ADDR, syscall(SYS_THREAD_RETURN));
         mem.write32(THREAD_RETURN_ADDR + 4, 0);
+        mem.write32(CALLBACK_RETURN_ADDR, syscall(SYS_CALLBACK_RETURN));
+        mem.write32(CALLBACK_RETURN_ADDR + 4, 0);
     }
 
     /// Links an import: returns its syscall code.
@@ -308,6 +336,7 @@ impl Kernel {
                 let status = cpu.r[reg::V0];
                 thread::exit_current(&mut Ctx { cpu, mem, k: self }, status, false);
             }
+            SYS_CALLBACK_RETURN => thread::callback_return(&mut Ctx { cpu, mem, k: self }),
             _ => self.exit = Some(Exit::Kernel(format!("unknown kernel trampoline {code:#x}"))),
         }
     }
@@ -360,6 +389,7 @@ impl Kernel {
             self.vblanks += 1;
             self.display.vblank(mem);
             self.threads.wake_vblank();
+            ctrl::sample(&mut Ctx { cpu, mem, k: self });
             vblank = true;
         }
         self.threads.wake_timeouts(self.now, mem);
