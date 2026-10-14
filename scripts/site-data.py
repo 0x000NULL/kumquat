@@ -23,7 +23,12 @@ The serial is the PARAM.SFO's DISC_ID that compat.toml pins (`id`), written as t
 playable, in-game, menus, boots, nothing. Nothing here is playable: no game has been finished on
 Kumquat.
 """
-import argparse, datetime, hashlib, os, re, subprocess, sys, tomllib, zipfile
+import argparse, datetime, hashlib, os, re, subprocess, sys, zipfile
+
+try:
+    import tomllib
+except ImportError:  # Python < 3.11 (CI's Linux container has 3.8)
+    tomllib = None
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RANK = {"nothing": 0, "boots": 1, "menus": 2, "in-game": 3, "playable": 4}
@@ -82,10 +87,27 @@ def serial(disc_id):
     return f"{m[1].upper()}-{m[2]}" if m else ""
 
 
+def read_titles(path):
+    """compat.toml's [[title]] tables: tomllib, or (before Python 3.11) the top-level
+    `key = "string"` lines of each [[title]], which is all this script reads."""
+    if tomllib is not None:
+        with open(path, "rb") as f:
+            return tomllib.load(f)["title"]
+    titles = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if line.strip() == "[[title]]":
+                titles.append({})
+                continue
+            m = re.match(r'^([A-Za-z_]+)\s*=\s*"((?:[^"\\]|\\.)*)"\s*(#.*)?$', line)
+            if m and titles:
+                titles[-1][m[1]] = m[2].replace('\\"', '"').replace("\\\\", "\\")
+    return titles
+
+
 def compat_rows(titles=None, status=STATUS, others=OTHERS):
     if titles is None:
-        with open(os.path.join(root, "tests", "compat.toml"), "rb") as f:
-            titles = tomllib.load(f)["title"]
+        titles = read_titles(os.path.join(root, "tests", "compat.toml"))
     missing = [t["name"] for t in titles if t["name"] not in status]
     if missing:
         sys.exit(f"no STATUS entry for {', '.join(missing)}: add one in scripts/site-data.py")
@@ -115,7 +137,7 @@ def self_test():
     status = {"a": ("menus", "menu"), "b": ("in-game", "level 1"), "c": ("in-game", "level 2")}
     got = compat_rows(titles, status, [])
     assert got == [("Other Game", "ULES-00001", "in-game", "level 2"), ("The Game", "ULUS-01234", "in-game", "level 1")], got
-    both = compat_rows(titles[:2], status | {"a": ("in-game", "level 0")}, [])
+    both = compat_rows(titles[:2], dict(status, a=("in-game", "level 0")), [])
     assert both == [("The Game", "ULUS-01234", "in-game", "level 0; level 1")], both
     extra = compat_rows(titles[:1], status, [("New (USA).chd", "UCUS90000", "nothing", "encrypted-only")])
     assert extra[-1] == ("New", "UCUS-90000", "nothing", "encrypted-only"), extra
@@ -128,6 +150,15 @@ def self_test():
     else:
         raise AssertionError("a title without STATUS must be an error")
     compat_rows()  # every real compat.toml title has its row
+    if tomllib is not None:  # the fallback reader agrees with tomllib on the real file
+        global_tomllib, path = tomllib, os.path.join(root, "tests", "compat.toml")
+        want = [{k: t[k] for k in ("name", "image", "id")} for t in read_titles(path)]
+        globals()["tomllib"] = None
+        try:
+            got = [{k: t[k] for k in ("name", "image", "id")} for t in read_titles(path)]
+        finally:
+            globals()["tomllib"] = global_tomllib
+        assert got == want, (got, want)
     print("site-data self-test: ok")
 
 
