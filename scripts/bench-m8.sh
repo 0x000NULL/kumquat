@@ -23,6 +23,7 @@ rows=(
   "1100|Lumines - Puzzle Fusion (USA) (En,Ja).chd|lumines.toml|68fca5e100d78c39|Lumines: the title"
   "2400|Patapon (USA).chd|patapon.toml|5d494e1211d41feb|Patapon: the title"
   "2000|Ridge Racer (USA) (En,Fr,De,Es,It).chd|ridgeracer.toml|4026347a103bb625|Ridge Racer: the title"
+  "2700|Ratchet & Clank - Size Matters (USA) (En,Fr,De,Es,It).chd|ratchet.toml|5166d92303d7676a|Ratchet & Clank: the space flight to Pokitaru (in-engine 3D)|ms"
 )
 
 fail=0

@@ -1,8 +1,8 @@
 //! The fixed-function fast path: a row of pixels at a time, with the primitive's state hoisted
 //! and the texel fetch specialised by format and filter. It covers what the titles draw most
 //! with (a texture without mipmaps, the texture function, the alpha test, depth,
-//! blending, dithering, the write mask) and leaves the rest to `fragment`: clear mode, fog, logic
-//! ops, the colour test, stencil, mipmaps, and rows whose framebuffer, depth and (in VRAM)
+//! blending, dithering, the write mask, stencil) and leaves the rest to `fragment`: clear mode,
+//! fog, logic ops, the colour test, mipmaps, and rows whose framebuffer, depth and (in VRAM)
 //! texture bytes are not disjoint runs of memory.
 //!
 //! Each pixel makes the same reads and writes, in the same order and with the same arithmetic,
@@ -19,7 +19,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::Ge;
-use super::raster::{Pipe, blend, fb_mask, pack, test, tex_func, unpack};
+use super::raster::{Pipe, blend, fb_mask, pack, stencil_op, test, tex_func, unpack};
 use super::texture::{ANY_FORMAT, Texture};
 use crate::mem::{Memory, VRAM_BASE, VRAM_SIZE};
 
@@ -71,7 +71,7 @@ impl Ge {
     /// The fast path for a primitive drawn with `p`, if its state is one the fast path covers.
     /// Call it after the primitive has set its LOD.
     pub(super) fn fast(&self, p: &Pipe) -> Option<Fast> {
-        if self.plain || p.clear.is_some() || p.fog.is_some() || p.logic.is_some() || p.color_test.is_some() || p.stencil.is_some() {
+        if self.plain || p.clear.is_some() || p.fog.is_some() || p.logic.is_some() || p.color_test.is_some() {
             return None;
         }
         let tex = match &p.tex {
@@ -260,16 +260,30 @@ fn span<const FMT: u32, const LIN: bool>(
         }
         let fo = i * bpp;
         let dst = unpack(p.fb_fmt, read(fbuf, fo, fb32));
-        let stencil = dst[3];
+        let mut stencil = dst[3];
+        // The stencil test, and the stencil ops on its failure and on the depth test's, as in
+        // `fragment`: the destination's colour written back with the new stencil.
+        if let Some((func, r, mask, ops)) = p.stencil
+            && !test(func, r & mask, stencil & mask)
+        {
+            write(fbuf, fo, fb32, p.fb_fmt, [dst[0], dst[1], dst[2], stencil_op(ops & 7, stencil, r)], m);
+            continue;
+        }
         let zo = i * 2;
         if let Some(func) = p.depth {
             let dz = u16::from_le_bytes([zbuf[zo], zbuf[zo + 1]]) as u32;
             if !test(func, zi, dz) {
+                if let Some((_, r, _, ops)) = p.stencil {
+                    write(fbuf, fo, fb32, p.fb_fmt, [dst[0], dst[1], dst[2], stencil_op((ops >> 8) & 7, stencil, r)], m);
+                }
                 continue;
             }
         }
         if p.depth_write {
             zbuf[zo..zo + 2].copy_from_slice(&(zi as u16).to_le_bytes());
+        }
+        if let Some((_, r, _, ops)) = p.stencil {
+            stencil = stencil_op((ops >> 16) & 7, stencil, r);
         }
         if let Some((sa, da, op, fa, fb)) = p.blend {
             col = blend(col, dst, sa, da, op, fa, fb);
@@ -280,17 +294,23 @@ fn span<const FMT: u32, const LIN: bool>(
                 *c = (*c as i32 + d).clamp(0, 255) as u32;
             }
         }
-        // The masked bits come from memory as it is now, as in `write_fb`.
-        let v = pack(p.fb_fmt, [col[0], col[1], col[2], stencil]);
-        let v = if m != 0 { (v & !m) | (read(fbuf, fo, fb32) & m) } else { v };
-        if fb32 {
-            fbuf[fo..fo + 4].copy_from_slice(&v.to_le_bytes());
-        } else {
-            fbuf[fo..fo + 2].copy_from_slice(&(v as u16).to_le_bytes());
-        }
+        write(fbuf, fo, fb32, p.fb_fmt, [col[0], col[1], col[2], stencil], m);
         n += 1;
     }
     n
+}
+
+/// `write_fb` on the slice: RGBA packed in format `fmt`, the bits in `m` (the write mask in the
+/// format's bits) kept from memory as it is now.
+#[inline(always)]
+fn write(fbuf: &mut [u8], o: usize, fb32: bool, fmt: u32, c: [u32; 4], m: u32) {
+    let v = pack(fmt, c);
+    let v = if m != 0 { (v & !m) | (read(fbuf, o, fb32) & m) } else { v };
+    if fb32 {
+        fbuf[o..o + 4].copy_from_slice(&v.to_le_bytes());
+    } else {
+        fbuf[o..o + 2].copy_from_slice(&(v as u16).to_le_bytes());
+    }
 }
 
 /// The framebuffer value at offset `o`.

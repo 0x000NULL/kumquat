@@ -16,7 +16,7 @@ use super::fast::Px;
 use super::texture::Texture;
 use super::vertex::{ClipV, Layout};
 use super::{Ge, cmd};
-use crate::mem::{Memory, VRAM_BASE};
+use crate::mem::{Memory, VRAM_BASE, VRAM_SIZE};
 
 /// A vertex in screen space: x, y pixels; z 0-65535; q = 1/w for perspective correction (u, v
 /// and colour are stored pre-multiplied by q).
@@ -359,9 +359,8 @@ impl Ge {
     fn sprite(&mut self, mem: &mut Memory, pipe: &Pipe, a: &ClipV, b: &ClipV) {
         let (pa, pb) = (self.project(pipe, a, pipe.tex.as_ref()), self.project(pipe, b, pipe.tex.as_ref()));
         if let Some(flags) = pipe.clear
-            && flags & 3 == 3
             && !self.plain
-            && self.clear_fill(mem, pipe, &pa, &pb, b.color, flags & 4 != 0)
+            && self.clear_fill(mem, pipe, &pa, &pb, b.color, flags)
         {
             return;
         }
@@ -413,11 +412,17 @@ impl Ge {
         self.span_u = us;
     }
 
-    /// A clear-mode sprite that writes all of colour and alpha: the same value in every pixel
-    /// (what `fragment` writes in clear mode, without reading anything), and its depth. Returns
-    /// false, having drawn nothing, when the colour and depth rectangles share memory (row
-    /// fills would then write in a different order from the pixel path).
-    fn clear_fill(&mut self, mem: &mut Memory, pipe: &Pipe, pa: &Sv, pb: &Sv, color: [f32; 4], depth: bool) -> bool {
+    /// A clear-mode sprite (CLEAR_MODE `flags`) as row fills. With colour and alpha both on it is
+    /// the same value in every pixel (what `fragment` writes in clear mode, without reading
+    /// anything); with both off `fragment` writes each pixel's own value back, which changes
+    /// nothing, so only depth is filled. Returns false, having drawn nothing, for the mixed cases,
+    /// when colour and depth share memory (row fills would write in another order), or when the
+    /// colour rectangle leaves VRAM (the pixel path would count those writes).
+    fn clear_fill(&mut self, mem: &mut Memory, pipe: &Pipe, pa: &Sv, pb: &Sv, color: [f32; 4], flags: u32) -> bool {
+        let (colour, depth) = (flags & 3, flags & 4 != 0);
+        if colour != 0 && colour != 3 {
+            return false;
+        }
         let sx = (pa.x.min(pb.x) - 0.5).ceil().max(pipe.clip[0] as f32) as i32;
         let ex = (pa.x.max(pb.x) - 0.5).ceil().min(pipe.clip[2] as f32 + 1.0).min(1024.0) as i32;
         let sy = (pa.y.min(pb.y) - 0.5).ceil().max(pipe.clip[1] as f32) as i32;
@@ -433,12 +438,17 @@ impl Ge {
         };
         let (f0, f1) = span(pipe.fb, pipe.fb_stride, bpp);
         let (z0, z1) = span(pipe.zb, pipe.zb_stride, 2);
-        if depth && f0 < z1 && z0 < f1 {
+        if colour == 3 && depth && f0 < z1 && z0 < f1 {
+            return false;
+        }
+        if colour == 0 && (f0 < VRAM_BASE || f1 > VRAM_BASE + 4 * VRAM_SIZE) {
             return false;
         }
         let z = pb.z.clamp(0.0, 65535.0) as u32;
         for y in sy..ey {
-            fill(mem, pipe.fb + (y as u32 * pipe.fb_stride + sx as u32) * bpp, bpp, n, v);
+            if colour == 3 {
+                fill(mem, pipe.fb + (y as u32 * pipe.fb_stride + sx as u32) * bpp, bpp, n, v);
+            }
             if depth {
                 fill(mem, pipe.zb + (y as u32 * pipe.zb_stride + sx as u32) * 2, 2, n, z);
             }
@@ -671,7 +681,8 @@ pub(super) fn test(func: u32, a: u32, b: u32) -> bool {
     }
 }
 
-fn stencil_op(op: u32, s: u32, r: u32) -> u32 {
+#[inline(always)]
+pub(super) fn stencil_op(op: u32, s: u32, r: u32) -> u32 {
     match op {
         1 => 0,
         2 => r,
@@ -896,7 +907,10 @@ mod tests {
             5 => (3, Some(1), false, 0x101, 0x101, 0x10002, Some(2 | (3 << 4)), Some((6, true)), false, 0, false, true),
             6 => (3, Some(5), false, 0x101, 0, 0x100, Some(2 | (3 << 4)), None, false, 0, true, false),
             // The depth buffer inside the colour buffer: rows alias, the fast paths step aside.
-            _ => (3, Some(5), true, 0x101, 0, 0x100, Some(2 | (3 << 4)), Some((7, true)), false, 0, false, false),
+            7 => (3, Some(5), true, 0x101, 0, 0x100, Some(2 | (3 << 4)), Some((7, true)), false, 0, false, false),
+            // Stencil (below): Ratchet's state, and a masked EQUAL test on 4444.
+            8 => (3, Some(4), true, 0x101, 0, 0x10100, Some(2 | (3 << 4)), Some((6, false)), false, 0, false, false),
+            _ => (2, Some(5), false, 0x001, 0, 0x100, Some(2 | (3 << 4)), Some((4, true)), false, 0, false, false),
         };
         r[cmd::FBP as usize] = 0;
         r[cmd::FBW as usize] = 512;
@@ -928,6 +942,21 @@ mod tests {
             r[cmd::CLUT_FORMAT as usize] = (if fmt == 4 { 1 } else { 3 }) | (0xFF << 8) | (if fmt == 4 { 2 << 2 } else { 0 });
             r[cmd::ALPHA_TEST_ENABLE as usize] = 1;
             r[cmd::ALPHA_TEST as usize] = 6 | (0x10 << 8) | (0xFF << 16);
+        }
+        match setup {
+            // ALWAYS, ref 0x40; ops: sfail KEEP, zfail INCR, zpass REPLACE.
+            8 => {
+                r[cmd::STENCIL_ENABLE as usize] = 1;
+                r[cmd::STENCIL_TEST as usize] = 1 | (0x40 << 8) | (0xFF << 16);
+                r[cmd::STENCIL_OP as usize] = (4 << 8) | (2 << 16);
+            }
+            // EQUAL to 0x30 under mask 0xF0; ops: sfail DECR, zfail ZERO, zpass INVERT.
+            9 => {
+                r[cmd::STENCIL_ENABLE as usize] = 1;
+                r[cmd::STENCIL_TEST as usize] = 2 | (0x30 << 8) | (0xF0 << 16);
+                r[cmd::STENCIL_OP as usize] = 5 | (1 << 8) | (3 << 16);
+            }
+            _ => {}
         }
         if let Some((func, write)) = depth {
             r[cmd::Z_TEST_ENABLE as usize] = 1;
@@ -966,7 +995,7 @@ mod tests {
             fog: 1.0,
         };
         for i in 0..400 {
-            through.clear = (i % 5 == 0).then_some(if i % 10 == 0 { 7 } else { 3 });
+            through.clear = (i % 5 == 0).then_some([7, 3, 4, 0, 5][(i / 5) % 5]);
             let (a, b) = (corner(&mut rng), corner(&mut rng));
             ge.sprite(&mut mem, &through, &a, &b);
         }
@@ -1075,7 +1104,7 @@ mod tests {
 
     #[test]
     fn fast_paths_match_the_plain_rasteriser() {
-        for setup in 0..8 {
+        for setup in 0..10 {
             let (plain, n) = scene(0, setup);
             assert!(n > 100_000, "setup {setup}: the scene draws ({n} pixels)");
             for mode in [1, 2] {
