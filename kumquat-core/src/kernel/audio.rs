@@ -1,10 +1,12 @@
 //! sceAudio (pspaudio.h): eight PCM channels and the SRC channel, mixed onto one 44.1 kHz stereo
 //! timeline. The synthesizer, sceSasCore, is sas.rs.
 //!
-//! Timing is what matters before M5: a channel's buffer starts when its previous one ends, and
-//! a blocking output returns when the previous buffer has finished playing (so a game's audio
-//! thread runs at real time). Each buffer is mixed into the timeline at its start sample; the
-//! frontend drains the timeline up to "now" ([`Audio::drain`]).
+//! A channel's buffer starts when its previous one ends, and a blocking output returns when the
+//! previous buffer has finished playing (so a game's audio thread runs at real time). Each
+//! buffer is mixed into the timeline at its start sample; the frontend drains the timeline up to
+//! "now" ([`Audio::drain`]). The SRC channel's input at another rate is resampled to 44.1 kHz
+//! ([`Resampler`]): linear interpolation with its position carried from buffer to buffer, so the
+//! long-run length is exact and buffers join without a step.
 #![allow(non_snake_case)]
 
 use super::thread::{Wait, wait_until};
@@ -38,6 +40,43 @@ pub struct Channel {
     pub end: u64,
     /// The SRC channel's input rate (0 for the PCM channels: 44.1 kHz).
     pub freq: u32,
+    pub resampler: Resampler,
+}
+
+/// Rate conversion to 44.1 kHz across a stream of buffers. Output sample k sits at input
+/// position `acc / RATE` from the start of the current buffer, interpolated between the input
+/// sample before that position and the one at it (the previous buffer's last sample before
+/// sample 0).
+#[derive(Clone, Debug, Default)]
+pub struct Resampler {
+    /// The next output's input position, in 1/RATE input samples, from the next buffer's start.
+    acc: u64,
+    last: [i32; 2],
+}
+
+impl Resampler {
+    /// How many output samples a buffer of `n` input samples at `freq` gives.
+    pub fn out_count(&self, n: u64, freq: u64) -> u64 {
+        (n * RATE).saturating_sub(self.acc).div_ceil(freq)
+    }
+
+    /// Converts one buffer at `freq` to 44.1 kHz.
+    pub fn run(&mut self, pcm: &[[i32; 2]], freq: u64) -> Vec<[i32; 2]> {
+        let n = pcm.len() as u64;
+        let mut out = Vec::with_capacity(self.out_count(n, freq) as usize);
+        while self.acc < n * RATE {
+            let (i, f) = ((self.acc / RATE) as usize, (self.acc % RATE) as i64);
+            let (a, b) = (if i == 0 { self.last } else { pcm[i - 1] }, pcm[i]);
+            let lerp = |x: i32, y: i32| (x as i64 + (y as i64 - x as i64) * f / RATE as i64) as i32;
+            out.push([lerp(a[0], b[0]), lerp(a[1], b[1])]);
+            self.acc += freq;
+        }
+        self.acc -= n * RATE;
+        if let Some(&l) = pcm.last() {
+            self.last = l;
+        }
+        out
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -153,7 +192,7 @@ fn sceAudioChReserve(c: &mut Ctx) {
     } else {
         return c.ret(ERROR_INVALID_CH);
     };
-    a.channels[idx] = Channel { reserved: true, samples: n, mono: fmt == MONO, lvol: 0x8000, rvol: 0x8000, end: 0, freq: 0 };
+    a.channels[idx] = Channel { reserved: true, samples: n, mono: fmt == MONO, lvol: 0x8000, rvol: 0x8000, ..Channel::default() };
     c.ret(idx as u32);
 }
 
@@ -196,18 +235,14 @@ fn output(c: &mut Ctx, ch: usize, lvol: u32, rvol: u32, buf: u32, blocking: bool
         return c.ret(ERROR_OUTPUT_BUSY);
     }
     let start = chan.end.max(now);
-    // SRC input at another rate becomes this many 44.1 kHz samples (resampled at M5).
-    let out_len =
-        if chan.freq != 0 && chan.freq as u64 != RATE { chan.samples as u64 * RATE / chan.freq as u64 } else { chan.samples as u64 };
+    let freq = chan.freq as u64;
+    let convert = freq != 0 && freq != RATE;
+    let pcm = if buf != 0 { read_pcm(c, buf, chan.samples, chan.mono, lvol, rvol) } else { vec![[0, 0]; chan.samples as usize] };
+    let pcm = if convert { c.k.audio.src.resampler.run(&pcm, freq) } else { pcm };
     if buf != 0 {
-        let mut pcm = read_pcm(c, buf, chan.samples, chan.mono, lvol, rvol);
-        if out_len != chan.samples as u64 {
-            let n = chan.samples as u64;
-            pcm = (0..out_len).map(|i| pcm[(i * n / out_len) as usize]).collect();
-        }
         c.k.audio.mix_in(start, &pcm, now);
     }
-    let end = start + out_len;
+    let end = start + pcm.len() as u64;
     if ch == 8 {
         c.k.audio.src.end = end;
     } else {
@@ -310,7 +345,7 @@ fn src_reserve(c: &mut Ctx, n: u32, freq: u32, channels: u32) {
         return c.ret(ERROR_INVALID_CH);
     }
     let freq = if freq == 0 { 44100 } else { freq };
-    c.k.audio.src = Channel { reserved: true, samples: n, mono: channels == 1, lvol: 0x8000, rvol: 0x8000, end: 0, freq };
+    c.k.audio.src = Channel { reserved: true, samples: n, mono: channels == 1, lvol: 0x8000, rvol: 0x8000, freq, ..Channel::default() };
     c.ret(0);
 }
 
@@ -348,4 +383,58 @@ fn sceAudioOutput2GetRestSample(c: &mut Ctx) {
     let now = sample_at(c.k.now);
     let v = c.k.audio.src.end.saturating_sub(now) as u32;
     c.ret(v);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 1 kHz sine at `freq` in buffers of `n`, through the resampler: the output, and each
+    /// buffer's output count.
+    fn convert(freq: u64, n: usize, buffers: usize) -> (Vec<i32>, Vec<u64>) {
+        let mut r = Resampler::default();
+        let (mut out, mut counts) = (Vec::new(), Vec::new());
+        for b in 0..buffers {
+            let pcm: Vec<[i32; 2]> = (0..n)
+                .map(|i| {
+                    let t = (b * n + i) as f64 / freq as f64;
+                    let v = (10000.0 * (2.0 * std::f64::consts::PI * 1000.0 * t).sin()) as i32;
+                    [v, -v]
+                })
+                .collect();
+            let want = r.out_count(n as u64, freq);
+            let o = r.run(&pcm, freq);
+            assert_eq!(o.len() as u64, want, "out_count agrees with run");
+            assert!(o.iter().all(|p| p[1] == -p[0]), "channels stay apart");
+            counts.push(want);
+            out.extend(o.iter().map(|p| p[0]));
+        }
+        (out, counts)
+    }
+
+    #[test]
+    fn src_lengths_are_exact_over_time() {
+        for (freq, n) in [(22050, 256), (48000, 1024), (8000, 64), (11025, 4096), (32000, 512)] {
+            let buffers = 200;
+            let (out, counts) = convert(freq, n, buffers);
+            let exact = (buffers * n) as u64 * RATE / freq;
+            assert!(out.len() as u64 >= exact && out.len() as u64 <= exact + 1, "{freq}: {} vs {exact}", out.len());
+            // Per buffer the count only rounds: within one of the ideal.
+            let ideal = n as f64 * RATE as f64 / freq as f64;
+            assert!(counts.iter().all(|&c| (c as f64 - ideal).abs() < 1.0), "{freq}: {counts:?}");
+        }
+    }
+
+    #[test]
+    fn src_keeps_the_pitch_and_joins_buffers_smoothly() {
+        for (freq, n) in [(22050, 256), (48000, 1024), (32000, 512)] {
+            let (out, _) = convert(freq, n, 100);
+            let crossings = out.windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count();
+            let hz = crossings as f64 * RATE as f64 / out.len() as f64;
+            assert!((hz - 1000.0).abs() < 5.0, "{freq}: {hz} Hz");
+            // A 1 kHz sine of 10000 moves at most 2π·1000·10000/44100 ≈ 1425 a sample.
+            let step = out.windows(2).map(|w| (w[1] - w[0]).abs()).max().unwrap();
+            assert!(step < 1500, "{freq}: a step of {step}");
+        }
+    }
 }

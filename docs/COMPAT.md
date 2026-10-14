@@ -215,5 +215,10 @@ VFPU (cpu/vfpu.rs), not confirmed on hardware:
   1800-2400: no decode error, RMS about 2650, no SAS voice in that window). Its 55 Hz bass and
   L/R correlation (0.6) match the same file decoded whole from RAM.
   - Output mode 1 (multichannel) writes stereo like mode 0. `__sceSasCore` does not block.
+- The SRC channel (sceAudioSRCChReserve at 8-48 kHz) is resampled to the 44.1 kHz mix by
+  linear interpolation, its position carried from buffer to buffer: the long-run length is
+  exact (each buffer lasts its true time, give or take a sample) and buffers join without a
+  step (audio.rs tests). The PSP's own filter is unknown; linear is Kumquat's choice. No bench
+  title resamples (Patapon and Ratchet use sceAudioOutput2, 44.1 kHz).
 - Lumines: menu music audible (titles.rs `lumines_menu_music_plays`); 0.005% of samples clip in
   its first minute, at the mixer's s16 clamp.

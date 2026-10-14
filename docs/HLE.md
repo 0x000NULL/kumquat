@@ -121,7 +121,7 @@ from emulated time). In IoFileMgrForUser: sceIoAssign, stub (every device is mou
 |---|---|
 | sceAudioChReserve, ChRelease, Output, OutputBlocking, OutputPanned, OutputPannedBlocking | basic: a 44.1 kHz timeline; blocking output waits for the previous buffer to end |
 | sceAudioGetChannelRestLen, GetChannelRestLength, SetChannelDataLen, ChangeChannelConfig, ChangeChannelVolume | basic |
-| sceAudioSRCChReserve, SRCChRelease, SRCOutputBlocking, Output2Reserve, Output2Release, Output2ChangeLength, Output2OutputBlocking, Output2GetRestSample | basic |
+| sceAudioSRCChReserve, SRCChRelease, SRCOutputBlocking, Output2Reserve, Output2Release, Output2ChangeLength, Output2OutputBlocking, Output2GetRestSample | basic: SRC input at another rate resampled to 44.1 kHz (linear, position carried across buffers) |
 
 The samples are kept on the timeline but not played yet: sound output comes with the frontend.
 
