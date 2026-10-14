@@ -1426,10 +1426,10 @@ mod tests {
 
     #[test]
     fn startup_matches_the_spec() {
-        // §17.3: the §18.2 frame repeated from reset. Frame 0 starts silent and frame 1 starts
-        // 193 193 194 ... as the spec computes. The spec also calls frame 2 identical to frame 1;
-        // with §15.1's overlap-add, frame 1's first 384 samples still carry frame 0's tail (the
-        // PQF's memory), so steady state is checked from frame 2 on (COMPAT "Audio").
+        // §17.3 (corrected 2026-10-14): the §18.2 frame repeated from reset. Frame 0 starts
+        // silent, frame 1 starts 193 193 194 ..., frame 2 starts 222 222 222 222 222 221 ...;
+        // frame 1 differs from frame 2 only in samples 0-367 (the PQF history still holds frame
+        // 0's subband vectors), and frames 2 and 3 are identical.
         let mut d = Decoder::new(1);
         let f = mono_frame();
         let mut out = [[0i16; 2048]; 4];
@@ -1438,7 +1438,9 @@ mod tests {
         }
         assert_eq!(&out[0][..8], &[0; 8]);
         assert_eq!(&out[1][..8], &[193, 193, 194, 194, 194, 194, 194, 194]);
-        assert_eq!(&out[1][384..], &out[2][384..]);
+        assert_eq!(&out[2][..8], &[222, 222, 222, 222, 222, 221, 221, 221]);
+        assert_eq!(&out[1][368..], &out[2][368..]);
+        assert_ne!(&out[1][..368], &out[2][..368]);
         assert_eq!(out[2], out[3]);
     }
 

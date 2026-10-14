@@ -232,8 +232,9 @@ Units follow each other with no byte alignment between them.
   nothing plus the first half of frame 0's transform, and the PQF has a 384-tap memory. [FF][CALC]
 * The number of samples the PSP drops at stream start is UNKNOWN. The `fact` second word (2048 in the one observed
   file) is the main candidate (§2.4). Determine by tracing the game.
-* My model shows how start-up looks. A stationary spectral frame decoded three times gives frame 0 rising from
-  silence, while frames 1 and 2 are identical steady state (§17.3).
+* My model shows how start-up looks. Decode one stationary spectral frame repeatedly: frame 0 rises from silence,
+  frame 1 is still disturbed in its first 384 output samples, and only frames 2, 3, … are identical steady state
+  (§17.3).
 
 ---
 
@@ -844,12 +845,23 @@ Reset means all of it goes to zero, with flags 0, point counts 0 and wave counts
 
 ### 17.3 Start-up example [CALC]
 
-The §18.2 frame decoded three times in a row from reset gives:
-* frame 0, samples 0–7: all 0 (s16);
-* frame 1, samples 0–7: 193 193 194 194 194 194 194 194;
-* frame 2: identical to frame 1.
+This example was corrected on 2026-10-13. The earlier text claimed frames 1 and 2 were identical; it had compared
+only peak values.
 
-Frame 0 is the start-up transient. Frames 1 and 2 are steady state.
+Decode the §18.2 frame four times in a row from reset:
+* frame 0, samples 0–7: all 0 (s16). Every one of its 2048 samples differs from frame 1.
+* frame 1, samples 0–7: 193 193 194 194 194 194 194 194.
+* frame 2, samples 0–7: 222 222 222 222 222 221 221 221.
+* Frames 1 and 2 differ only in samples 0..367: 231 s16 samples differ, with a largest float difference of 8.67e−4.
+  From sample 368 on they agree. For example, samples 376–391 are 155 155 155 155 154 154 154 153 153 153 153 153 152
+  152 152 151 in both.
+* frame 3 is identical to frame 2 in every sample.
+
+Why: the overlap buffer (§15.1) carries only one frame, so frame 1's *subband* samples are already steady. The PQF
+history (§15.3) is different. Its 24-entry ring keeps the last 23 earlier subband vectors, and at the start of frame 1
+those vectors are frame 0's transient ones. So frame 1's first 24 PQF steps, output samples 0..383, still carry frame 0.
+The last taps of the prototype are tiny (around 1e−7), so no visible difference remains past sample 367. Output is
+fully steady from frame 2. This is why §17.2 recommends two frames of priming.
 
 ---
 

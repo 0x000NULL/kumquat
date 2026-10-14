@@ -172,17 +172,17 @@ VFPU (cpu/vfpu.rs), not confirmed on hardware:
   - A loop jumps to its start once past its inclusive end, and a streamed one asks for data
     again from the loop start's frame. At any jump (the start, ResetPlayPosition, a loop) the
     decoder is reset and primed with the two frames before (output discarded; the spec's §17.2
-    suggestion), when the buffer still holds them since its last refill; so the start and a
+    suggestion; Kumquat's choice, not observed behaviour), when the buffer still holds them since its last refill; so the start and a
     loop sound as a straight decode would. A frame whose bytes are not there plays as silence.
   - Ridge Racer's header settles more of the ATRAC3plus spec's UNKNOWNs: `fact` holds the
     total (1122975) and the encoder delay (3025 = 2048 + 977, so its first DecodeData gives
     1071 samples), and the `smpl` loop starts at 3025, the skip itself: loop points are
     absolute, as Patapon's showed. Its config word is 0x242E, as the spec computed.
-  - The ATRAC3plus spec's start-up example (§17.3) calls frames 1 and 2 of a repeated frame
-    identical. Kumquat's frame 1 matches its numbers (193 193 194 ...), but its first 384
-    samples still carry frame 0's tail through the PQF memory, as §15.1's overlap-add implies;
-    frames are identical from frame 2 on (codec test `startup_matches_the_spec`). Reported to
-    the spec author.
+  - The ATRAC3plus spec's start-up example (§17.3) first called frames 1 and 2 of a repeated
+    frame identical; Kumquat found frame 1's first samples still carry frame 0 through the PQF
+    history, and the spec author corrected §17.3 (2026-10-14, committed as delivered): frame
+    2 starts 222 222 222 222 222 221 ..., frame 1 differs from it only in samples 0-367. The
+    codec test `startup_matches_the_spec` checks those numbers.
   - The decoder's three open questions in the spec (§3.10 band count, §3.12 matrix selector 2,
     §3.13 joint-stereo weight ramp) run the reference behaviour (`atrac3::Options`, all
     true); Patapon decodes its 635 frames with no error under them, and they wait for an

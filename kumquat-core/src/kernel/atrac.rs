@@ -16,7 +16,7 @@
 //!   its start once past its inclusive end.
 //! - The decoder runs frame after frame; at any jump (the start, a reset of the play position, a
 //!   loop) it starts afresh and is primed with the two frames before, their output discarded
-//!   (docs/spec/atrac3plus.md §17.2), when those bytes are still in the buffer. So the start and a
+//!   (docs/spec/atrac3plus.md §17.2; Kumquat's choice, not observed), when those bytes are still in the buffer. So the start and a
 //!   loop sound as a straight decode of the file would.
 #![allow(non_snake_case)]
 
