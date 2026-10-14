@@ -45,5 +45,23 @@ shot = [
     { frame = 100, name = "no-memory-stick", hash = "62a671d11106cf19" },
     { frame = 300, name = "logo-namco", hash = "dd4e94b35e7d3b75" },
     { frame = 1000, name = "rally-x", hash = "ce868ce247554b16" },
+    # M5 (awaiting review): the intro movie (AVC), the "NAMCO presents" card and the lights.
+    { frame = 1500, name = "movie-namco-presents" },
+    { frame = 1650, name = "movie-lights" },
     { frame = 2000, name = "title", hash = "4026347a103bb625" },
+]
+
+[[title]]
+name = "ratchet"
+image = "Ratchet & Clank - Size Matters (USA) (En,Fr,De,Es,It).chd"
+id = "UCUS98633"
+input = "ratchet.toml"
+ms = true
+# M5 (awaiting review): the logo movie (Sony, High Impact Games, the title), the beach title movie, the menu.
+shot = [
+    { frame = 300, name = "movie-logo-sce" },
+    { frame = 600, name = "movie-logo-high-impact" },
+    { frame = 850, name = "movie-logo-title" },
+    { frame = 1200, name = "movie-beach" },
+    { frame = 1550, name = "menu" },
 ]

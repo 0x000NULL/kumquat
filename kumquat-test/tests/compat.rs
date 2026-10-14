@@ -4,6 +4,7 @@
 //! `KUMQUAT_COMPAT_ONLY=name` runs one title; `KUMQUAT_COMPAT_RECORD=1` writes each shot to
 //! target/compat/<title>-<name>.png and prints its hash (PNGs are game art: never committed).
 //! A shot without a hash is awaiting review: recorded and reported only.
+//! `ms = true` gives the title an empty memory stick (a fresh temporary directory).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -19,6 +20,8 @@ struct Title {
     image: String,
     id: String,
     input: Option<String>,
+    #[serde(default)]
+    ms: bool,
     #[serde(default)]
     shot: Vec<Shot>,
 }
@@ -84,6 +87,11 @@ fn compat_titles() {
             Some(i) => kumquat_test::InputScript::load(&root.join("tests/inputs").join(i)).unwrap(),
             None => kumquat_test::InputScript::default(),
         };
+        let stick = t.ms.then(|| std::env::temp_dir().join(format!("kumquat-compat-{}-{}", std::process::id(), t.name)));
+        if let Some(d) = &stick {
+            std::fs::create_dir_all(d).unwrap();
+            psp.kernel.io.ms_root = Some(d.clone());
+        }
         let last = t.shot.iter().map(|s| s.frame).max().unwrap_or(0);
         let mut bad = Vec::new();
         for f in 0..last {
@@ -102,6 +110,9 @@ fn compat_titles() {
                     None => pending.push(format!("{} {} (frame {}): {got}", t.name, s.name, s.frame)),
                 }
             }
+        }
+        if let Some(d) = &stick {
+            std::fs::remove_dir_all(d).ok();
         }
         assert!(psp.kernel.missing.is_empty(), "{}: called functions Kumquat lacks: {:?}", t.name, psp.kernel.missing);
         assert!(bad.is_empty(), "{}: shots differ: {}", t.name, bad.join(", "));
