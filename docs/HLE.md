@@ -132,8 +132,9 @@ The samples are kept on the timeline but not played yet: sound output comes with
 | __sceSasInit, __sceSasCore, __sceSasCoreWithMix | done: per-core (by address) mixer of up to 32 voices, one grain of stereo s16; WithMix adds at the given volumes |
 | __sceSasGetEndFlag, GetPauseFlag, GetEnvelopeHeight, GetGrain, GetOutputmode | done |
 | __sceSasSetVoice, SetVoicePCM, SetPitch, SetVolume, SetADSR, SetADSRmode, SetSL, SetSimpleADSR, SetKeyOn, SetKeyOff, SetPause, SetGrain, SetOutputmode | done (COMPAT "Audio" for the choices) |
-| __sceSasRevVON | basic: the dry switch; the effect send is not mixed |
-| __sceSasSetNoise, SetTrianglarWave, SetSteepWave, RevType, RevParam, RevEVOL | stub: accepted, nothing synthesized |
+| __sceSasRevType, RevEVOL, RevVON | done: the SPU reverberator with psx-spx's presets (COMPAT "Audio" for the type numbers) |
+| __sceSasRevParam | basic: accepted, the presets keep their own delay and feedback |
+| __sceSasSetNoise, SetTrianglarWave, SetSteepWave | stub: accepted, nothing synthesized |
 
 ## sceRtc (`kernel/rtc.rs`)
 

@@ -145,8 +145,13 @@ VFPU (cpu/vfpu.rs), not confirmed on hardware:
     with a quarter rate above 3/4 height, 3 exponential decrease, 4 as 2, 5 direct. Before any
     SetADSR/SetADSRmode a voice attacks at once, holds, and releases at once.
   - `__sceSasSetSimpleADSR` runs the SPU's envelope slopes (psx-spx) on the 0x40000000 scale.
-  - The effect (reverb) send is not mixed: voices play dry (RevVON's dry switch works). Noise,
-    triangle and steep-wave voices play nothing.
+  - The effect: the SPU's reverberator (psx-spx, as Fig runs it) on a buffer of its own, fed
+    by each voice's effect volumes, out at EVOL when RevVON's wet switch is on. RevType's numbers
+    follow the PS2 SPU2's effect modes (ps2sdk libsd: 1 room, 2-4 studio small/medium/large,
+    5 hall, 6 space echo, 7 echo = psx-spx's half echo, 8 delay, 9 pipe = room; anything else
+    off), with psx-spx's preset registers. That the PSP's numbering matches is an assumption
+    to settle by ear (Ridge Racer uses 2 and 3). RevParam's delay and feedback are not applied.
+  - Noise, triangle and steep-wave voices play nothing.
   - Output mode 1 (multichannel) writes stereo like mode 0. `__sceSasCore` does not block.
 - Lumines: menu music audible (titles.rs `lumines_menu_music_plays`); 0.005% of samples clip in
   its first minute, at the mixer's s16 clamp.

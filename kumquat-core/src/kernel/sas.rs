@@ -343,18 +343,191 @@ impl Voice {
     }
 }
 
+/// psx-spx "SPU Reverb Examples": each preset's buffer size (bytes) and its 32 registers, in
+/// the SPU's order (dAPF1, dAPF2, vIIR, vCOMB1-4, vWALL, vAPF1-2, mLSAME, mRSAME, mLCOMB1,
+/// mRCOMB1, mLCOMB2, mRCOMB2, dLSAME, dRSAME, mLDIFF, mRDIFF, mLCOMB3, mRCOMB3, mLCOMB4, mRCOMB4,
+/// dLDIFF, dRDIFF, mLAPF1, mRAPF1, mLAPF2, mRAPF2, vLIN, vRIN).
+#[rustfmt::skip]
+const PRESETS: [(u32, [u16; 32]); 9] = [
+    // Room (size=26C0h bytes)
+    (0x26C0, [0x007D, 0x005B, 0x6D80, 0x54B8, 0xBED0, 0x0000, 0x0000, 0xBA80, 0x5800, 0x5300, 0x04D6, 0x0333, 0x03F0, 0x0227, 0x0374, 0x01EF, 0x0334, 0x01B5, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x01B4, 0x0136, 0x00B8, 0x005C, 0x8000, 0x8000]),
+    // Studio Small (size=1F40h bytes)
+    (0x1F40, [0x0033, 0x0025, 0x70F0, 0x4FA8, 0xBCE0, 0x4410, 0xC0F0, 0x9C00, 0x5280, 0x4EC0, 0x03E4, 0x031B, 0x03A4, 0x02AF, 0x0372, 0x0266, 0x031C, 0x025D, 0x025C, 0x018E, 0x022F, 0x0135, 0x01D2, 0x00B7, 0x018F, 0x00B5, 0x00B4, 0x0080, 0x004C, 0x0026, 0x8000, 0x8000]),
+    // Studio Medium (size=4840h bytes)
+    (0x4840, [0x00B1, 0x007F, 0x70F0, 0x4FA8, 0xBCE0, 0x4510, 0xBEF0, 0xB4C0, 0x5280, 0x4EC0, 0x0904, 0x076B, 0x0824, 0x065F, 0x07A2, 0x0616, 0x076C, 0x05ED, 0x05EC, 0x042E, 0x050F, 0x0305, 0x0462, 0x02B7, 0x042F, 0x0265, 0x0264, 0x01B2, 0x0100, 0x0080, 0x8000, 0x8000]),
+    // Studio Large (size=6FE0h bytes)
+    (0x6FE0, [0x00E3, 0x00A9, 0x6F60, 0x4FA8, 0xBCE0, 0x4510, 0xBEF0, 0xA680, 0x5680, 0x52C0, 0x0DFB, 0x0B58, 0x0D09, 0x0A3C, 0x0BD9, 0x0973, 0x0B59, 0x08DA, 0x08D9, 0x05E9, 0x07EC, 0x04B0, 0x06EF, 0x03D2, 0x05EA, 0x031D, 0x031C, 0x0238, 0x0154, 0x00AA, 0x8000, 0x8000]),
+    // Hall (size=ADE0h bytes)
+    (0xADE0, [0x01A5, 0x0139, 0x6000, 0x5000, 0x4C00, 0xB800, 0xBC00, 0xC000, 0x6000, 0x5C00, 0x15BA, 0x11BB, 0x14C2, 0x10BD, 0x11BC, 0x0DC1, 0x11C0, 0x0DC3, 0x0DC0, 0x09C1, 0x0BC4, 0x07C1, 0x0A00, 0x06CD, 0x09C2, 0x05C1, 0x05C0, 0x041A, 0x0274, 0x013A, 0x8000, 0x8000]),
+    // Half Echo (size=3C00h bytes)
+    (0x3C00, [0x0017, 0x0013, 0x70F0, 0x4FA8, 0xBCE0, 0x4510, 0xBEF0, 0x8500, 0x5F80, 0x54C0, 0x0371, 0x02AF, 0x02E5, 0x01DF, 0x02B0, 0x01D7, 0x0358, 0x026A, 0x01D6, 0x011E, 0x012D, 0x00B1, 0x011F, 0x0059, 0x01A0, 0x00E3, 0x0058, 0x0040, 0x0028, 0x0014, 0x8000, 0x8000]),
+    // Space Echo (size=F6C0h bytes)
+    (0xF6C0, [0x033D, 0x0231, 0x7E00, 0x5000, 0xB400, 0xB000, 0x4C00, 0xB000, 0x6000, 0x5400, 0x1ED6, 0x1A31, 0x1D14, 0x183B, 0x1BC2, 0x16B2, 0x1A32, 0x15EF, 0x15EE, 0x1055, 0x1334, 0x0F2D, 0x11F6, 0x0C5D, 0x1056, 0x0AE1, 0x0AE0, 0x07A2, 0x0464, 0x0232, 0x8000, 0x8000]),
+    // Chaos Echo (almost infinite) (size=18040h bytes)
+    (0x18040, [0x0001, 0x0001, 0x7FFF, 0x7FFF, 0x0000, 0x0000, 0x0000, 0x8100, 0x0000, 0x0000, 0x1FFF, 0x0FFF, 0x1005, 0x0005, 0x0000, 0x0000, 0x1005, 0x0005, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x1004, 0x1002, 0x0004, 0x0002, 0x8000, 0x8000]),
+    // Delay (one-shot echo) (size=18040h bytes)
+    (0x18040, [0x0001, 0x0001, 0x7FFF, 0x7FFF, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x1FFF, 0x0FFF, 0x1005, 0x0005, 0x0000, 0x0000, 0x1005, 0x0005, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x1004, 0x1002, 0x0004, 0x0002, 0x8000, 0x8000]),
+];
+
+/// psx-spx "Reverb Buffer Resampling": the 39-tap FIR (gain 8000h), as Fig's SPU uses it.
+#[rustfmt::skip]
+const FIR: [i32; 39] = [
+    -0x0001, 0, 0x0002, 0, -0x000A, 0, 0x0023, 0, -0x0067, 0, 0x010A, 0, -0x0268, 0, 0x0534, 0,
+    -0x0B90, 0, 0x2806, 0x4000, 0x2806, 0, -0x0B90, 0, 0x0534, 0, -0x0268, 0, 0x010A, 0, -0x0067, 0,
+    0x0023, 0, -0x000A, 0, 0x0002, 0, -0x0001,
+];
+
+#[inline]
+fn sat(v: i32) -> i32 {
+    v.clamp(-0x8000, 0x7FFF)
+}
+
+#[inline]
+fn mul(a: i32, b: i32) -> i32 {
+    (a * b) >> 15
+}
+
+/// A resampler's history: the filter over the 39 newest inputs (Fig's `Fir`).
+#[derive(Clone, Debug)]
+struct Fir {
+    ring: [i16; 64],
+    pos: usize,
+}
+
+impl Default for Fir {
+    fn default() -> Fir {
+        Fir { ring: [0; 64], pos: 0 }
+    }
+}
+
+impl Fir {
+    fn push(&mut self, v: i32) {
+        self.ring[self.pos & 63] = v as i16;
+        self.pos = self.pos.wrapping_add(1);
+    }
+
+    fn out(&self) -> i32 {
+        let mut sum = 0;
+        for (k, &h) in FIR.iter().enumerate() {
+            if h != 0 {
+                sum += self.ring[self.pos.wrapping_sub(1 + k) & 63] as i32 * h;
+            }
+        }
+        sum >> 15
+    }
+}
+
+/// The effect: the SPU's reverberator (psx-spx "SPU Reverb Formula", from Fig's SPU) on a buffer
+/// of its own, at 22.05 kHz between its resamplers, running one of [`PRESETS`].
+#[derive(Clone, Debug, Default)]
+pub struct Reverb {
+    regs: [u16; 32],
+    buf: Vec<i16>,
+    /// The current position in `buf` (bytes), and which side runs next.
+    addr: u32,
+    right: bool,
+    inp: [Fir; 2],
+    out: [Fir; 2],
+    last: [i32; 2],
+}
+
+impl Reverb {
+    /// `__sceSasRevType`'s numbers, in the order of the PS2 SPU2's effect modes (ps2sdk's open
+    /// `libsd.h`: off, room, studio 1-3, hall, space, echo, delay, pipe); off for anything else.
+    /// psx-spx has no "pipe" preset: it plays the room.
+    pub fn new(ty: u32) -> Option<Reverb> {
+        let preset = match ty {
+            1 | 9 => 0,
+            2 => 1,
+            3 => 2,
+            4 => 3,
+            5 => 4,
+            6 => 6,
+            7 => 5,
+            8 => 8,
+            _ => return None,
+        };
+        let (size, regs) = PRESETS[preset];
+        Some(Reverb { regs, buf: vec![0; size as usize / 2], ..Reverb::default() })
+    }
+
+    fn rv(&self, i: usize) -> i32 {
+        self.regs[i] as i16 as i32
+    }
+
+    fn ro(&self, i: usize) -> i64 {
+        self.regs[i] as i64 * 8
+    }
+
+    fn at(&self, off: i64) -> usize {
+        let size = (self.buf.len() * 2) as i64;
+        ((self.addr as i64 + off).rem_euclid(size) / 2) as usize
+    }
+
+    fn read(&self, off: i64) -> i32 {
+        self.buf[self.at(off)] as i32
+    }
+
+    fn write(&mut self, off: i64, v: i32) {
+        let a = self.at(off);
+        self.buf[a] = sat(v) as i16;
+    }
+
+    /// One 44.1 kHz sample: the effect send in, the wet output (before EVOL) out.
+    fn run(&mut self, input: [i32; 2]) -> [i32; 2] {
+        self.inp[0].push(sat(input[0]));
+        self.inp[1].push(sat(input[1]));
+        let ch = self.right as usize;
+        let x = sat(mul(sat(self.inp[ch].out()), self.rv(30 + ch)));
+        let (viir, vwall) = (self.rv(2), self.rv(7));
+        let (m_same, d_same) = (self.ro(10 + ch), self.ro(16 + ch));
+        let (m_diff, d_diff) = (self.ro(18 + ch), self.ro(25 - ch));
+        let prev = self.read(m_same - 2);
+        let same = sat(mul(sat(x + mul(self.read(d_same), vwall) - prev), viir) + prev);
+        self.write(m_same, same);
+        let prev = self.read(m_diff - 2);
+        let diff = sat(mul(sat(x + mul(self.read(d_diff), vwall) - prev), viir) + prev);
+        self.write(m_diff, diff);
+        let mut out = sat(mul(self.rv(3), self.read(self.ro(12 + ch)))
+            + mul(self.rv(4), self.read(self.ro(14 + ch)))
+            + mul(self.rv(5), self.read(self.ro(20 + ch)))
+            + mul(self.rv(6), self.read(self.ro(22 + ch))));
+        for (m, d, vol) in [(26 + ch, 0, 8), (28 + ch, 1, 9)] {
+            let at = self.ro(m);
+            let t = self.read(at - self.ro(d));
+            let vapf = self.rv(vol);
+            out = sat(out - mul(vapf, t));
+            self.write(at, out);
+            out = sat(mul(out, vapf) + t);
+        }
+        self.last[ch] = out;
+        if self.right {
+            self.addr = (self.addr + 2) % (self.buf.len() as u32 * 2);
+        }
+        self.right = !self.right;
+        for side in 0..2 {
+            self.out[side].push(if side == ch { self.last[side] } else { 0 });
+        }
+        [sat(self.out[0].out() * 2), sat(self.out[1].out() * 2)]
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Core {
     pub grain: u32,
     pub mode: u32,
     pub voices: Vec<Voice>,
-    /// sceSasRevVON's dry switch (the effect send is not mixed yet).
+    /// sceSasRevVON's switches: the dry mix, and the effect's output.
     pub dry: bool,
+    pub wet: bool,
+    /// The effect (`__sceSasRevType`), and its output volumes (EVOL, 0x1000 = 1).
+    pub reverb: Option<Reverb>,
+    pub evol: [i32; 2],
 }
 
 impl Default for Core {
     fn default() -> Core {
-        Core { grain: 256, mode: 0, voices: vec![Voice::default(); VOICES], dry: true }
+        Core { grain: 256, mode: 0, voices: vec![Voice::default(); VOICES], dry: true, wet: false, reverb: None, evol: [0; 2] }
     }
 }
 
@@ -415,25 +588,33 @@ fn __sceSasInit(c: &mut Ctx) {
     c.ret(0);
 }
 
-/// Mixes one grain of every playing voice: stereo pairs, not yet clamped.
+/// Mixes one grain of every playing voice: the dry mix (voice volumes), and the effect send
+/// (the voices' effect volumes) through the reverb, at EVOL: stereo pairs, not yet clamped.
 fn mix(c: &mut Ctx) -> Vec<[i32; 2]> {
     let a = c.arg(0);
     // Taken out of the kernel while the voices read guest memory through `c`.
     let mut core = c.k.audio.sas.remove(&a).unwrap_or_default();
-    let mut out = vec![[0i32; 2]; core.grain as usize];
-    if core.dry {
-        for v in core.voices.iter_mut().filter(|v| v.playing() && !v.paused) {
-            for o in out.iter_mut() {
-                let s = v.sample(c);
-                o[0] += (s * v.vol[0]) >> 12;
-                o[1] += (s * v.vol[1]) >> 12;
-            }
+    let n = core.grain as usize;
+    let mut dry = vec![[0i32; 2]; n];
+    let mut send = vec![[0i32; 2]; n];
+    for v in core.voices.iter_mut().filter(|v| v.playing() && !v.paused) {
+        for (d, e) in dry.iter_mut().zip(send.iter_mut()) {
+            let s = v.sample(c);
+            d[0] += (s * v.vol[0]) >> 12;
+            d[1] += (s * v.vol[1]) >> 12;
+            e[0] += (s * v.vol[2]) >> 12;
+            e[1] += (s * v.vol[3]) >> 12;
         }
-    } else {
-        // Dry muted: the voices still run.
-        for v in core.voices.iter_mut().filter(|v| v.playing() && !v.paused) {
-            for _ in 0..out.len() {
-                v.sample(c);
+    }
+    let mut out = if core.dry { dry } else { vec![[0; 2]; n] };
+    let (wet, evol) = (core.wet, core.evol);
+    if let Some(r) = core.reverb.as_mut() {
+        // The effect runs whether or not its output is heard (its tail carries on).
+        for (o, e) in out.iter_mut().zip(&send) {
+            let w = r.run(*e);
+            if wet {
+                o[0] += (w[0] * evol[0]) >> 12;
+                o[1] += (w[1] * evol[1]) >> 12;
             }
         }
     }
@@ -626,27 +807,40 @@ fn __sceSasSetOutputmode(c: &mut Ctx) {
     c.ret(0);
 }
 
-// The waveform voices and the effect (reverb): accepted, not synthesized yet (COMPAT "Audio").
+// The waveform voices: accepted, not synthesized yet (COMPAT "Audio").
 fn __sceSasSetTrianglarWave(c: &mut Ctx) {
     c.ret(0);
 }
 fn __sceSasSetSteepWave(c: &mut Ctx) {
     c.ret(0);
 }
+
+/// The effect's type: a new reverb (its buffer cleared), or none.
 fn __sceSasRevType(c: &mut Ctx) {
-    c.ret(0);
-}
-fn __sceSasRevParam(c: &mut Ctx) {
-    c.ret(0);
-}
-fn __sceSasRevEVOL(c: &mut Ctx) {
+    let ty = c.arg(1);
+    core(c).reverb = Reverb::new(ty);
     c.ret(0);
 }
 
-/// The dry and wet switches: the dry mix can be muted; the wet one is not mixed yet.
+/// The echo and delay types' delay and feedback: accepted; the presets keep their own.
+fn __sceSasRevParam(c: &mut Ctx) {
+    c.ret(0);
+}
+
+fn __sceSasRevEVOL(c: &mut Ctx) {
+    let (l, r) = (c.arg(1) as i32, c.arg(2) as i32);
+    if l.abs() > 0x1000 || r.abs() > 0x1000 {
+        return c.ret(ERROR_VOLUME_VAL);
+    }
+    core(c).evol = [l, r];
+    c.ret(0);
+}
+
+/// The dry and wet switches.
 fn __sceSasRevVON(c: &mut Ctx) {
-    let dry = c.arg(1) != 0;
-    core(c).dry = dry;
+    let (dry, wet) = (c.arg(1) != 0, c.arg(2) != 0);
+    let k = core(c);
+    (k.dry, k.wet) = (dry, wet);
     c.ret(0);
 }
 
@@ -695,6 +889,21 @@ mod tests {
         // No end flag: a looping voice goes round at the end of the data; a one-shot stops.
         assert_eq!(play(0, true, 1000), 1000);
         assert!(play(0, false, 1000) < 60);
+    }
+
+    #[test]
+    fn reverb_rings_and_decays() {
+        assert!(Reverb::new(0).is_none() && Reverb::new(u32::MAX).is_none());
+        let mut r = Reverb::new(1).unwrap();
+        // An impulse on both sides, then silence: a tail that starts later and dies away.
+        let mut energy = [0i64; 8];
+        for t in 0..44_100 * 2 {
+            let x = if t < 2 { 0x4000 } else { 0 };
+            let w = r.run([x, x]);
+            energy[t / (44_100 / 4)] += (w[0] as i64).pow(2) + (w[1] as i64).pow(2);
+        }
+        assert!(energy[0] > 0, "no tail: {energy:?}");
+        assert!(energy[7] * 100 < energy[0], "the tail does not decay: {energy:?}");
     }
 
     #[test]
