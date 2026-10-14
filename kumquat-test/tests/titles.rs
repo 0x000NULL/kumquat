@@ -143,3 +143,69 @@ fn ridge_racer_atrac3plus_music_plays() {
     assert!(rms > 1500.0, "music missing: rms {rms:.0} over {} samples", sound.len());
     assert!(clipped * 1000 < sound.len(), "{clipped} of {} samples clipped", sound.len());
 }
+
+/// M5: Ridge Racer's intro movie has its sound (PSMF ATRAC3plus, sceMpegAtracDecode). Behaviour
+/// only: with tests/inputs/ridgeracer.toml frames 1330-1600 (the movie) are loud, where the
+/// SAS voices alone are near silent, and no sound unit failed to decode.
+#[test]
+fn ridge_racer_movie_audio_plays() {
+    let Some(dir) = kumquat_test::roms_dir() else { return };
+    let path = dir.join("Ridge Racer (USA) (En,Fr,De,Es,It).chd");
+    assert!(path.exists(), "KUMQUAT_ROMS is set but {} is missing", path.display());
+    let script =
+        kumquat_test::InputScript::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/inputs/ridgeracer.toml")).unwrap();
+    let mut psp = kumquat_test::open(&path).unwrap();
+    let mut sound = Vec::new();
+    for f in 1..=1600 {
+        psp.kernel.buttons = script.buttons(f - 1).unwrap();
+        psp.run_frame();
+        let now = psp.kernel.now;
+        let s = psp.kernel.audio.drain(now);
+        if f > 1330 {
+            sound.extend(s);
+        }
+    }
+    let errors: Vec<_> = psp.kernel.mpeg.handles.values().map(|h| h.atrac_errors).collect();
+    assert!(!errors.is_empty(), "no movie open at frame 1600");
+    assert!(errors.iter().all(|&e| e == 0), "sound units failed: {errors:?}");
+    let rms = (sound.iter().map(|&s| (s as f64).powi(2)).sum::<f64>() / sound.len().max(1) as f64).sqrt();
+    eprintln!("movie rms {rms:.0}");
+    let clipped = sound.iter().filter(|&&s| s == i16::MAX || s == i16::MIN).count();
+    assert!(rms > 1000.0, "movie nearly silent: rms {rms:.0} over {} samples", sound.len());
+    assert!(clipped * 1000 < sound.len(), "{clipped} of {} samples clipped", sound.len());
+}
+
+/// M5: Ratchet & Clank's movies carry seven audio streams (sub-ids 0-6, its languages); the one
+/// sceMpegRegistStream chose (0) decodes without a failed unit, and the second movie (frames
+/// 1050-1500 with tests/inputs/ratchet.toml) is heard.
+#[test]
+fn ratchet_movie_plays_its_registered_audio_stream() {
+    let Some(dir) = kumquat_test::roms_dir() else { return };
+    let path = dir.join("Ratchet & Clank - Size Matters (USA) (En,Fr,De,Es,It).chd");
+    assert!(path.exists(), "KUMQUAT_ROMS is set but {} is missing", path.display());
+    let script =
+        kumquat_test::InputScript::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/inputs/ratchet.toml")).unwrap();
+    let mut psp = kumquat_test::open(&path).unwrap();
+    let ms = std::env::temp_dir().join(format!("kumquat-ratchet-movie-{}", std::process::id()));
+    std::fs::create_dir_all(&ms).unwrap();
+    psp.kernel.io.ms_root = Some(ms.clone());
+    let mut sound = Vec::new();
+    let (mut errors, mut resyncs) = (0, 0);
+    for f in 1..=1500 {
+        psp.kernel.buttons = script.buttons(f - 1).unwrap();
+        psp.run_frame();
+        let now = psp.kernel.now;
+        let s = psp.kernel.audio.drain(now);
+        if f > 1050 {
+            sound.extend(s);
+        }
+        errors = errors.max(psp.kernel.mpeg.handles.values().map(|h| h.atrac_errors).max().unwrap_or(0));
+        resyncs = resyncs.max(psp.kernel.mpeg.rings.values().map(|r| r.a_resyncs).max().unwrap_or(0));
+    }
+    std::fs::remove_dir_all(&ms).ok();
+    assert_eq!(errors, 0, "sound units failed to decode");
+    assert_eq!(resyncs, 0, "the sound units fell behind the audio clock (another stream's bytes?)");
+    let rms = (sound.iter().map(|&s| (s as f64).powi(2)).sum::<f64>() / sound.len().max(1) as f64).sqrt();
+    eprintln!("ratchet movie rms {rms:.0}");
+    assert!(rms > 1000.0, "movie nearly silent: rms {rms:.0} over {} samples", sound.len());
+}

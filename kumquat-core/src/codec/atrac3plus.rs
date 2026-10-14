@@ -1201,6 +1201,10 @@ impl Decoder {
         *self.st = State::default();
     }
 
+    pub fn channels(&self) -> usize {
+        self.chans
+    }
+
     /// Decodes one frame into `out` (2048 samples a channel, interleaved s16). A bad frame gives
     /// silence and leaves the state as it was (§19).
     pub fn decode(&mut self, frame: &[u8], out: &mut [i16]) -> Result<(), FrameError> {

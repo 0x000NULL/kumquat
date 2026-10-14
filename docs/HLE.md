@@ -159,8 +159,9 @@ The samples are kept on the timeline but not played yet: sound output comes with
 
 ## sceMpeg (`kernel/mpeg.rs`)
 
-No decoding: AVC frames are black and Atrac3+ silent until the M5 codec decision. Everything
-around the decoders runs, so a movie plays for its real length (or until skipped).
+AVC decodes through rusty_h264-decoder (feature `avc`) and Atrac3+ through Kumquat's own
+decoder (`codec/atrac3plus.rs`). Everything around the decoders runs, so a movie plays for its
+real length (or until skipped).
 
 | Function | Status |
 |---|---|
@@ -169,10 +170,10 @@ around the decoders runs, so a movie plays for its real length (or until skipped
 | sceMpegQueryStreamOffset, QueryStreamSize | done: the PSMF header (checked against Ridge Racer's movie) |
 | sceMpegRegistStream, UnRegistStream, FlushAllStream, FlushStream, MallocAvcEsBuf, FreeAvcEsBuf, QueryAtracEsSize, InitAu | basic |
 | sceMpegGetAvcAu | basic: access units split at H.264 access unit delimiters in the PES payload; PTS from the PES or +3003 |
-| sceMpegGetAtracAu | basic: 2048-sample AUs on a clock from the first Atrac PTS |
+| sceMpegGetAtracAu | basic: 2048-sample AUs on a clock from the registered stream's first Atrac PTS, each taking the next sound unit of that stream |
 | sceMpegAvcDecode | done with the feature `avc` (rusty_h264-decoder): the last AU decoded and converted to the handle's pixel format and stride; black without the feature or on a decode error |
 | sceMpegAvcDecodeMode, AvcDecodeStop, AvcDecodeFlush | done |
-| sceMpegAtracDecode | stub: silence (next: the ATRAC3plus decoder, per docs/spec/psmf-audio.md) |
+| sceMpegAtracDecode | basic: the AU's sound unit as 2048 stereo s16 samples (mono on both sides) |
 | sceMpegChangeGetAuMode, ChangeGetAvcAuMode | stub |
 
 ## sceAtrac3plus (`kernel/atrac.rs`)

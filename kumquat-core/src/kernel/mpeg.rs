@@ -1,6 +1,6 @@
 //! sceMpeg (pspmpeg.h): the PSMF movie player's library. AVC decodes through rusty_h264-decoder
-//! with the cargo feature `avc` (black frames without it, or when a decode fails); Atrac3+ is
-//! silent until its clean-room decoder lands (docs/CLEAN-ROOM.md "Codecs"). Around the decoders:
+//! with the cargo feature `avc` (black frames without it, or when a decode fails); Atrac3+
+//! through Kumquat's clean-room decoder (codec/atrac3plus.rs). Around the decoders:
 //!
 //! - the ring buffer fills through the game's own read callback (sceMpegRingbufferPut runs it
 //!   with thread::call_guest), 2048-byte packets, each an MPEG-2 program-stream pack;
@@ -8,8 +8,15 @@
 //!   splits into access units at H.264 access unit delimiters (ITU-T H.264 Annex B, NAL type 9;
 //!   parsed, never decoded), Atrac (private stream 0xBD) into 2048-sample AUs on a clock that
 //!   starts at its first PTS;
+//! - the Atrac payloads (docs/spec/psmf-audio.md, settled on Ridge Racer's movies) are a
+//!   sub-stream id, a byte, a 2-byte count of bytes finishing the unit cut at the end of the
+//!   previous pack (always there, 0 when none), then the elementary stream: sound units of an
+//!   8-byte header (0F D0, the config word, 4 bytes) and one ATRAC3plus frame. Each AU takes the
+//!   next whole unit of the registered stream (a movie may carry several: Ratchet & Clank's
+//!   have seven, sub-ids 0-6, its languages);
 //! - AVC decoding converts the decoder's 4:2:0 picture (ITU-R BT.601, limited range) into the
-//!   game's pixel format; Atrac3+ decoding writes silence. Both succeed.
+//!   game's pixel format; Atrac3+ decoding writes the unit's 2048 samples as stereo s16 (mono on
+//!   both sides; silence when no unit was there or it failed). Both succeed.
 //!
 //! Sizes Kumquat reports for its own work areas (MEM_SIZE, the ES sizes) are its own choice:
 //! the game only allocates them. Error numbers are from uofw's `include/video/lib_mpeg.h`
@@ -20,6 +27,7 @@ use std::collections::BTreeMap;
 
 use super::thread::{Then, call_guest};
 use super::{Ctx, Library};
+use crate::codec::atrac3plus;
 use crate::func;
 
 const NOT_COMPLETED: u32 = 0x8061_8001;
@@ -55,6 +63,12 @@ pub struct Ring {
     /// The audio clock: the first Atrac PTS and the samples handed out since.
     pub a_base: Option<u64>,
     pub a_samples: u64,
+    /// The Atrac elementary stream: the next pack to take its bytes from, and the bytes taken
+    /// and not yet handed out as units.
+    pub a_parse: Option<u64>,
+    pub a_es: Vec<u8>,
+    /// Times the units fell behind the clock and resynchronised (expected to stay 0).
+    pub a_resyncs: u32,
     /// The read callback came up short: the stream has ended.
     pub eof: bool,
 }
@@ -68,6 +82,13 @@ pub struct Handle {
     /// The last AVC access unit sceMpegGetAvcAu handed out (Annex B bytes), for the decoder.
     pub au: Vec<u8>,
     pub avc: Avc,
+    /// The Atrac stream sceMpegRegistStream chose (the payloads' sub-stream id).
+    pub atrac_stream: u8,
+    /// The last Atrac3+ sound unit sceMpegGetAtracAu handed out (header and frame), its
+    /// decoder (made for the unit's channels), and the units that failed to decode.
+    pub atrac_au: Vec<u8>,
+    pub atrac_dec: Option<atrac3plus::Decoder>,
+    pub atrac_errors: u32,
 }
 
 /// A decoded 4:2:0 picture: width, height, Y, U, V.
@@ -359,11 +380,14 @@ fn sceMpegQueryStreamSize(c: &mut Ctx) {
 
 /// Stream types: 0 AVC, 1 Atrac3+, 2 PCM; the result is an opaque non-zero handle.
 fn sceMpegRegistStream(c: &mut Ctx) {
-    let (h, ty) = (handle(c, c.arg(0)), c.arg(1));
+    let (h, ty, num) = (handle(c, c.arg(0)), c.arg(1), c.arg(2));
     let Some(m) = c.k.mpeg.handles.get_mut(&h) else { return c.ret(0) };
     match ty {
         0 => m.video = true,
-        1 => m.atrac = true,
+        1 => {
+            m.atrac = true;
+            m.atrac_stream = num as u8;
+        }
         _ => {}
     }
     c.k.mpeg.next_token += 1;
@@ -384,11 +408,15 @@ fn flush(c: &mut Ctx) {
         r.video_read = r.written;
         r.atrac_read = r.written;
         r.v_off = 0;
+        r.a_parse = None;
+        r.a_es.clear();
     }
     // A fresh decoder: the stream resumes at an IDR picture.
     if let Some(m) = c.k.mpeg.handles.get_mut(&h) {
         m.au.clear();
         m.avc = m.avc.clone();
+        m.atrac_au.clear();
+        m.atrac_dec = None;
     }
     c.ret(0);
 }
@@ -434,8 +462,9 @@ fn sceMpegInitAu(c: &mut Ctx) {
 }
 
 /// A pack's payload bytes for stream `id` (its PES packets' data, in order) and the first PTS
-/// one of them carries.
-fn pack_payload(c: &Ctx, p: u32, id: u8) -> (Vec<u8>, Option<u64>) {
+/// one of them carries; with `sub`, only the PES packets whose payload starts with that
+/// sub-stream id.
+fn pack_payload(c: &Ctx, p: u32, id: u8, sub: Option<u8>) -> (Vec<u8>, Option<u64>) {
     let m = &c.mem;
     let b = |o: u32| m.peek8(p + o);
     let mut out = Vec::new();
@@ -451,12 +480,12 @@ fn pack_payload(c: &Ctx, p: u32, id: u8) -> (Vec<u8>, Option<u64>) {
         }
         let sid = b(o + 3);
         let end = (o + 6 + (((b(o + 4) as u32) << 8) | b(o + 5) as u32)).min(PACKET);
-        if sid == id {
+        let data = o + 9 + b(o + 8) as u32;
+        if sid == id && sub.is_none_or(|s| data < end && b(data) == s) {
             if pts.is_none() && b(o + 7) & 0x80 != 0 {
                 let q = |k: u32| b(o + 9 + k) as u64;
                 pts = Some(((q(0) >> 1) & 7) << 30 | q(1) << 22 | (q(2) >> 1) << 15 | q(3) << 7 | q(4) >> 1);
             }
-            let data = o + 9 + b(o + 8) as u32;
             out.extend((data..end).map(b));
         }
         o = end;
@@ -480,7 +509,7 @@ fn sceMpegGetAvcAu(c: &mut Ctx) {
     // The AU's bytes, for the decoder.
     let mut bytes_out = Vec::new();
     'scan: for n in r.video_read..r.written {
-        let (bytes, _) = pack_payload(c, addr(n), VIDEO_ID);
+        let (bytes, _) = pack_payload(c, addr(n), VIDEO_ID, None);
         let from = if n == r.video_read { r.v_off as usize } else { 0 };
         for (i, &v) in bytes.iter().enumerate().skip(from) {
             any = true;
@@ -503,7 +532,7 @@ fn sceMpegGetAvcAu(c: &mut Ctx) {
     };
     // The PTS: the one in the pack where this AU starts, if no AU took it yet; else one frame
     // (29.97 Hz) on.
-    let (_, pack_pts) = pack_payload(c, addr(r.video_read), VIDEO_ID);
+    let (_, pack_pts) = pack_payload(c, addr(r.video_read), VIDEO_ID, None);
     let pts = match pack_pts {
         Some(p) if r.v_pts_pack != Some(r.video_read) => p,
         _ => r.v_last_pts.map_or(0, |p| p + 3003),
@@ -532,8 +561,10 @@ fn sceMpegGetAtracAu(c: &mut Ctx) {
     let Some(rb) = ring_of(c, h) else { return c.ret(INVALID_VALUE) };
     let Some(r) = c.k.mpeg.rings.get(&rb).cloned() else { return c.ret(INVALID_VALUE) };
     let addr = |n: u64| r.data + (n % r.packets as u64) as u32 * PACKET;
-    // The Atrac PTS packs buffered from the cursor on.
-    let marks: Vec<(u64, u64)> = (r.atrac_read..r.written).filter_map(|n| pack_payload(c, addr(n), ATRAC_ID).1.map(|p| (n, p))).collect();
+    // The registered Atrac stream's PTS packs buffered from the cursor on.
+    let sub = c.k.mpeg.handles.get(&h).map_or(0, |m| m.atrac_stream);
+    let marks: Vec<(u64, u64)> =
+        (r.atrac_read..r.written).filter_map(|n| pack_payload(c, addr(n), ATRAC_ID, Some(sub)).1.map(|p| (n, p))).collect();
     let Some(&(_, first)) = marks.first() else {
         return c.ret(NOT_COMPLETED);
     };
@@ -552,13 +583,64 @@ fn sceMpegGetAtracAu(c: &mut Ctx) {
     }
     let es = c.mem.read32(au + 16);
     write_au(c, au, Some(clock), es, 0);
-    // Free the packs before the last one at or before the clock.
+    // The next sound unit, from the packs' bytes taken so far and any buffered since.
+    let mut parse = r.a_parse.unwrap_or(r.atrac_read);
+    let mut es_bytes = r.a_es.clone();
+    let unit = loop {
+        if let Some(u) = take_unit(&mut es_bytes) {
+            break u;
+        }
+        if parse >= r.written {
+            break Vec::new();
+        }
+        let (bytes, _) = pack_payload(c, addr(parse), ATRAC_ID, Some(sub));
+        if bytes.len() >= 4 {
+            // With nothing buffered, the bytes finishing a cut unit belong to one never seen.
+            let cut = if es_bytes.is_empty() { u16::from_be_bytes([bytes[2], bytes[3]]) as usize } else { 0 };
+            es_bytes.extend_from_slice(&bytes[(4 + cut).min(bytes.len())..]);
+        }
+        parse += 1;
+    };
+    if let Some(t) = c.k.trace.as_mut() {
+        t.push(format!("  atrac au pts {clock}: unit of {} bytes", unit.len()));
+    }
+    // Free the packs before the last one at or before the clock. Units lagging behind the clock
+    // (never expected) resynchronise there rather than hold the ring.
     let keep = marks.iter().rev().find(|m| m.1 <= clock).map_or(r.atrac_read, |m| m.0);
+    let lagged = parse < keep;
+    if lagged {
+        parse = keep;
+        es_bytes.clear();
+    }
     let r = c.k.mpeg.rings.get_mut(&rb).unwrap();
     r.a_base = Some(base);
     r.a_samples += 2048;
     r.atrac_read = keep;
+    r.a_parse = Some(parse);
+    r.a_es = es_bytes;
+    r.a_resyncs += lagged as u32;
+    if let Some(m) = c.k.mpeg.handles.get_mut(&h) {
+        m.atrac_au = unit;
+    }
     c.ret(0);
+}
+
+/// The size of the sound unit at the start of `es` (header and frame) from its config word,
+/// if it starts with the sync word.
+fn unit_size(es: &[u8]) -> Option<usize> {
+    if es.len() < 4 || es[0..2] != [0x0F, 0xD0] {
+        return None;
+    }
+    let k = (u16::from_be_bytes([es[2], es[3]]) & 0x3FF) as usize;
+    Some(8 + 8 * k + 8)
+}
+
+/// Removes and returns the first whole sound unit of `es`, skipping bytes before a sync word.
+fn take_unit(es: &mut Vec<u8>) -> Option<Vec<u8>> {
+    let start = es.windows(2).position(|w| w == [0x0F, 0xD0])?;
+    es.drain(..start);
+    let n = unit_size(es)?;
+    (es.len() >= n).then(|| es.drain(..n).collect())
 }
 
 /// SceMpegAvcMode: -1, the pixel format (0 5650, 1 5551, 2 4444, 3 8888).
@@ -621,10 +703,32 @@ fn sceMpegAvcDecodeFlush(c: &mut Ctx) {
     c.ret(0);
 }
 
-/// Silence: one AU's decoded samples.
+/// Decodes the last Atrac AU into 2048 stereo s16 samples at `buf` (mono on both sides; silence
+/// without a unit, or when it fails).
 fn sceMpegAtracDecode(c: &mut Ctx) {
-    let buf = c.arg(2);
-    c.mem.fill(buf, 0, ATRAC_OUT_SIZE as usize);
+    let (h, buf) = (handle(c, c.arg(0)), c.arg(2));
+    let mut out = vec![0i16; 4096];
+    if let Some(m) = c.k.mpeg.handles.get_mut(&h)
+        && let Some(n) = unit_size(&m.atrac_au)
+        && m.atrac_au.len() == n
+    {
+        let ch = if (m.atrac_au[2] >> 2) & 7 == 1 { 1 } else { 2 };
+        let dec = match &mut m.atrac_dec {
+            Some(d) if d.channels() == ch => d,
+            d => d.insert(atrac3plus::Decoder::new(ch)),
+        };
+        let mut pcm = vec![0i16; 2048 * ch];
+        if dec.decode(&m.atrac_au[8..], &mut pcm).is_err() {
+            m.atrac_errors += 1;
+        }
+        if ch == 1 {
+            out = pcm.iter().flat_map(|&s| [s, s]).collect();
+        } else {
+            out = pcm;
+        }
+    }
+    let bytes: Vec<u8> = out.iter().flat_map(|s| s.to_le_bytes()).collect();
+    c.mem.write_bytes(buf, &bytes);
     c.ret(0);
 }
 
@@ -652,6 +756,31 @@ mod tests {
         let q = |k: usize| enc[k] as u64;
         let back = ((q(0) >> 1) & 7) << 30 | q(1) << 22 | (q(2) >> 1) << 15 | q(3) << 7 | q(4) >> 1;
         assert_eq!(back, pts);
+    }
+}
+
+#[cfg(test)]
+mod atrac_tests {
+    use super::*;
+
+    #[test]
+    fn sound_units_split_from_the_stream() {
+        // Two units of config 0x2845 (560-byte frames: 568 bytes each) after 3 stray bytes,
+        // then half of a third.
+        let unit = |b: u8| {
+            let mut u = vec![0x0F, 0xD0, 0x28, 0x45, 0, 0, 0, 0];
+            u.resize(568, b);
+            u
+        };
+        let mut es = vec![1, 2, 3];
+        es.extend(unit(0xA1));
+        es.extend(unit(0xB2));
+        es.extend(&unit(0xC3)[..300]);
+        assert_eq!(take_unit(&mut es), Some(unit(0xA1)));
+        assert_eq!(take_unit(&mut es), Some(unit(0xB2)));
+        assert_eq!(take_unit(&mut es), None);
+        assert_eq!(es.len(), 300, "the partial unit waits for the rest");
+        assert_eq!(unit_size(&[0x0F, 0xD0, 0x24, 0x2E]), Some(384));
     }
 }
 

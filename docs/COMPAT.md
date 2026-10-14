@@ -134,7 +134,26 @@ VFPU (cpu/vfpu.rs), not confirmed on hardware:
   order is display order; checked by POC over Ridge Racer's intro and Ratchet's 640 pictures, no
   decode errors). Pictures convert as BT.601 limited range; the alpha of the output is opaque.
   A failed decode leaves a black frame and counts in the handle's `avc.errors`.
-- Movie audio (sceMpegAtracDecode) is silent until it is wired to the ATRAC3plus decoder.
+- Movie audio decodes (sceMpegAtracDecode, ATRAC3plus). From Ridge Racer's and Ratchet &
+  Clank's movies, settling docs/spec/psmf-audio.md's UNKNOWNs 3, 4 and 8:
+  - Each private-stream-1 payload starts with the sub-stream id, a byte 00, and a 2-byte
+    big-endian count that is always there: the bytes finishing the sound unit cut at the end
+    of the stream's previous pack (0 when none). The next `0F D0` sits exactly at 4 + count.
+    So the elementary stream is every payload after its 4 bytes, and a stream joined
+    mid-way skips the first count bytes.
+  - Sound units are an 8-byte header (`0F D0`, the config word, 4 zero bytes in every unit
+    seen) and one frame: Ridge 0x2845 (stereo, 560-byte frames), Ratchet 0x285C (stereo, 744).
+    Each pack's PTS is that of the first unit starting in it; units step 4180 ticks.
+  - Ratchet's movies carry seven audio streams (sub-ids 0-6, one pack each in turn: its
+    languages); the game registers stream 0. Only the registered stream's packs feed the
+    units and the audio clock. Its first movie's track decodes to exact silence (a logo).
+  - Kumquat's model (the API is UNKNOWN in the spec): one AU is one sound unit, decoded to
+    2048 stereo s16 samples (8192 bytes, the size Kumquat's QueryAtracEsSize reports). Should
+    the units ever fall behind the audio clock, the stream resynchronises at the clock's pack
+    (counted in the ring's `a_resyncs`; 0 in every run).
+  - Tests: titles.rs `ridge_racer_movie_audio_plays` and
+    `ratchet_movie_plays_its_registered_audio_stream` (no failed unit, no resync, loud);
+    mutation-checked (silence; taking every stream's bytes).
 
 ## Audio
 
