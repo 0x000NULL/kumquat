@@ -41,6 +41,12 @@ struct Args {
     /// After the run, print each thread: uid, name, priority, status, what it waits on, pc, ra.
     #[arg(long)]
     threads: bool,
+    /// Debugging: record every load and store to ADDR:LEN (hex address, byte count) from frame
+    /// --watch-from on, with the plain interpreter, and print each pc with its counts.
+    #[arg(long)]
+    watch: Option<String>,
+    #[arg(long, default_value_t = 0)]
+    watch_from: u32,
     /// Treat the image as a self-checking test program: pass only on "<suite>: N/N passed".
     #[arg(long)]
     program: bool,
@@ -133,8 +139,20 @@ fn run(a: &Args) -> anyhow::Result<bool> {
     let mut trace_printed = 0;
     let mut sound = Vec::new();
     let t0 = std::time::Instant::now();
+    let watch = match &a.watch {
+        Some(w) => {
+            let (addr, len) = w.split_once(':').ok_or_else(|| anyhow::anyhow!("--watch ADDR:LEN"))?;
+            let addr = u32::from_str_radix(addr.trim_start_matches("0x"), 16)?;
+            Some((addr, addr + len.parse::<u32>()?))
+        }
+        None => None,
+    };
     for f in 0..a.frames {
         psp.kernel.buttons = script.buttons(f)?;
+        if watch.is_some() && f == a.watch_from {
+            psp.cpu.set_cached(false);
+            psp.cpu.watch = watch;
+        }
         if a.ge_trace == Some(f + 1) {
             psp.kernel.ge.trace = Some(Vec::new());
         }
@@ -221,6 +239,18 @@ fn run(a: &Args) -> anyhow::Result<bool> {
     }
     if let Some(p) = &a.dump_ram {
         std::fs::write(p, psp.mem.read_bytes(0x0800_0000, 32 << 20))?;
+    }
+    if watch.is_some() {
+        let mut by_pc: std::collections::BTreeMap<(u32, bool), (u64, u32, u32)> = Default::default();
+        for &(pc, addr, store) in &psp.cpu.watch_hits {
+            let e = by_pc.entry((pc, store)).or_insert((0, addr, addr));
+            e.0 += 1;
+            e.1 = e.1.min(addr);
+            e.2 = e.2.max(addr);
+        }
+        for ((pc, store), (n, lo, hi)) in by_pc {
+            println!("watch {pc:08x} {} x{n} addr {lo:08x}..{hi:08x}", if store { "store" } else { "load" });
+        }
     }
     if a.threads {
         for t in &psp.kernel.threads.list {

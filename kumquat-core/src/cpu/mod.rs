@@ -108,6 +108,12 @@ pub struct Cpu {
     /// interpreter, the reference. Not saved: blocks are rebuilt from memory.
     #[cfg_attr(feature = "savestate", serde(skip))]
     pub blocks: Option<cache::Blocks>,
+    /// A debugging aid (kumquat-test --watch): loads and stores to [start, end) are recorded
+    /// as (pc, address, is a store) in `watch_hits`. Plain interpreter only; host-side.
+    #[cfg_attr(feature = "savestate", serde(skip))]
+    pub watch: Option<(u32, u32)>,
+    #[cfg_attr(feature = "savestate", serde(skip))]
+    pub watch_hits: Vec<(u32, u32, bool)>,
 }
 
 impl Default for Cpu {
@@ -124,6 +130,8 @@ impl Default for Cpu {
             cop0: Cop0::default(),
             retired: 0,
             blocks: None,
+            watch: None,
+            watch_hits: Vec::new(),
         }
     }
 }
@@ -194,7 +202,41 @@ impl Cpu {
 
     #[inline(never)]
     fn run_plain(&mut self, mem: &mut Memory, budget: u32) -> Stop {
+        if self.watch.is_some() {
+            return self.run_watched(mem, budget);
+        }
         for _ in 0..budget {
+            if let Flow::Stop(s) = self.step(mem) {
+                return s;
+            }
+        }
+        Stop::Budget
+    }
+
+    /// The plain interpreter, noting each load and store that reaches the watched range.
+    #[inline(never)]
+    fn run_watched(&mut self, mem: &mut Memory, budget: u32) -> Stop {
+        let (lo, hi) = self.watch.unwrap();
+        for _ in 0..budget {
+            let pc = self.pc;
+            let op = mem.read_bytes(pc, 4);
+            let op = u32::from_le_bytes([op[0], op[1], op[2], op[3]]);
+            let opc = op >> 26;
+            // Loads 0x20-0x27 (and LL 0x30, LWC1 0x31, LV.S 0x32, LV.Q 0x36); stores 0x28-0x2E
+            // (and SC 0x38, SWC1 0x39, SV.S 0x3A, SV.Q 0x3E).
+            let store = match opc {
+                0x20..=0x27 | 0x30 | 0x31 | 0x32 | 0x36 => Some(false),
+                0x28..=0x2E | 0x38 | 0x39 | 0x3A | 0x3E => Some(true),
+                _ => None,
+            };
+            if let Some(store) = store {
+                let base = self.r[((op >> 21) & 31) as usize];
+                let off = if matches!(opc, 0x32 | 0x36 | 0x3A | 0x3E) { (op & 0xFFFC) as i16 as i32 } else { op as i16 as i32 };
+                let phys = base.wrapping_add(off as u32) & 0x1FFF_FFFF;
+                if phys >= lo & 0x1FFF_FFFF && phys < hi & 0x1FFF_FFFF {
+                    self.watch_hits.push((pc, phys, store));
+                }
+            }
             if let Flow::Stop(s) = self.step(mem) {
                 return s;
             }
