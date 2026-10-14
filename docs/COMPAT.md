@@ -124,8 +124,8 @@ VFPU (cpu/vfpu.rs), not confirmed on hardware:
   then (on hardware the operation would finish after the callback was set).
 - The memory stick is 1 GB with 512 MB free; its insert callback is told "inserted" when it is
   registered.
-- sceAtrac decodes ATRAC3; ATRAC3plus is silent until its decoder lands (docs/CLEAN-ROOM.md
-  "Codecs"; the model under "Audio").
+- sceAtrac decodes ATRAC3 and ATRAC3plus (docs/CLEAN-ROOM.md "Codecs"; the model under
+  "Audio").
 
 ## Movies (sceMpeg)
 
@@ -134,7 +134,7 @@ VFPU (cpu/vfpu.rs), not confirmed on hardware:
   order is display order; checked by POC over Ridge Racer's intro and Ratchet's 640 pictures, no
   decode errors). Pictures convert as BT.601 limited range; the alpha of the output is opaque.
   A failed decode leaves a black frame and counts in the handle's `avc.errors`.
-- Movie audio (Atrac3+) is silent until its decoder lands.
+- Movie audio (sceMpegAtracDecode) is silent until it is wired to the ATRAC3plus decoder.
 
 ## Audio
 
@@ -164,14 +164,34 @@ VFPU (cpu/vfpu.rs), not confirmed on hardware:
     not yet decoded, and no further than the file; GetBufferInfoForReseting points at the
     frame's slot in the ring.
   - DecodeData returns the samples from the position to its frame's end (shorter at the skip,
-    the loop end and the end), s16 interleaved per the file's channels; GetNextSample says the
-    same count. A loop jumps to its start once past its inclusive end, and a streamed one asks
-    for data again from the loop start's frame; the decoder keeps its state across the jump.
-    A frame whose bytes have not arrived plays as silence.
+    the loop end and the end) as interleaved stereo s16; GetNextSample says the same count. A
+    mono file comes out on both sides: Ridge Racer (sceAtracSetDataAndGetID, a mono ATRAC3plus
+    file) steps its output pointer by 4 bytes a sample (1071 samples = 4284 bytes, then 8192
+    for 2048), and all its audio channels are stereo. This settles the ATRAC3plus spec's
+    UNKNOWN 6 for these setters.
+  - A loop jumps to its start once past its inclusive end, and a streamed one asks for data
+    again from the loop start's frame. At any jump (the start, ResetPlayPosition, a loop) the
+    decoder is reset and primed with the two frames before (output discarded; the spec's §17.2
+    suggestion), when the buffer still holds them since its last refill; so the start and a
+    loop sound as a straight decode would. A frame whose bytes are not there plays as silence.
+  - Ridge Racer's header settles more of the ATRAC3plus spec's UNKNOWNs: `fact` holds the
+    total (1122975) and the encoder delay (3025 = 2048 + 977, so its first DecodeData gives
+    1071 samples), and the `smpl` loop starts at 3025, the skip itself: loop points are
+    absolute, as Patapon's showed. Its config word is 0x242E, as the spec computed.
+  - The ATRAC3plus spec's start-up example (§17.3) calls frames 1 and 2 of a repeated frame
+    identical. Kumquat's frame 1 matches its numbers (193 193 194 ...), but its first 384
+    samples still carry frame 0's tail through the PQF memory, as §15.1's overlap-add implies;
+    frames are identical from frame 2 on (codec test `startup_matches_the_spec`). Reported to
+    the spec author.
   - The decoder's three open questions in the spec (§3.10 band count, §3.12 matrix selector 2,
     §3.13 joint-stereo weight ramp) run the reference behaviour (`atrac3::Options`, all
     true); Patapon decodes its 635 frames with no error under them, and they wait for an
     ear check.
+- Ridge Racer: its ATRAC3plus menu music (mono, 64 kbit/s) plays from about 9 s, looping
+  (titles.rs `ridge_racer_atrac3plus_music_plays`, frames 600-1000: no decode error, RMS about
+  2250 against about 850 for the SAS voices alone). The decoded stream alone has harmonic
+  peaks at 114, 228 and 457 Hz, 98% of its energy below 4 kHz and no step at frame
+  boundaries. Decoding costs nothing visible on its bench row.
 - Patapon: its ATRAC3 music plays by the title (titles.rs `patapon_atrac3_music_plays`, frames
   1800-2400: no decode error, RMS about 2650, no SAS voice in that window). Its 55 Hz bass and
   L/R correlation (0.6) match the same file decoded whole from RAM.

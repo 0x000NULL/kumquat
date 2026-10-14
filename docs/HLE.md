@@ -172,21 +172,22 @@ around the decoders runs, so a movie plays for its real length (or until skipped
 | sceMpegGetAtracAu | basic: 2048-sample AUs on a clock from the first Atrac PTS |
 | sceMpegAvcDecode | done with the feature `avc` (rusty_h264-decoder): the last AU decoded and converted to the handle's pixel format and stride; black without the feature or on a decode error |
 | sceMpegAvcDecodeMode, AvcDecodeStop, AvcDecodeFlush | done |
-| sceMpegAtracDecode | stub: silence (ATRAC3plus decoder pending, docs/spec) |
+| sceMpegAtracDecode | stub: silence (next: the ATRAC3plus decoder, per docs/spec/psmf-audio.md) |
 | sceMpegChangeGetAuMode, ChangeGetAvcAuMode | stub |
 
 ## sceAtrac3plus (`kernel/atrac.rs`)
 
 Each context reads the RIFF header (channels, frame size, sample count, encoder delay, loop
 points), streams through its buffer as a ring, consumes data at the encoded rate and loops.
-ATRAC3 (codec 0x1001) decodes through `codec/atrac3.rs`, written from `docs/spec/atrac3.md`
-alone; ATRAC3plus (0x1000) decodes to silence until its decoder lands. Positions are absolute
-(the encoder delay included); COMPAT "Audio" has the model.
+ATRAC3 (codec 0x1001) decodes through `codec/atrac3.rs` and ATRAC3plus (0x1000) through
+`codec/atrac3plus.rs`, each written from its spec in `docs/spec/` alone. Output is stereo s16
+(a mono file on both sides). Positions are absolute (the encoder delay included); COMPAT
+"Audio" has the model.
 
 | Function | Status |
 |---|---|
 | sceAtracGetAtracID, ReleaseAtracID, SetData, SetDataAndGetID, SetHalfwayBuffer, SetHalfwayBufferAndGetID | basic (Patapon) |
-| sceAtracDecodeData | basic: ATRAC3 decodes (Patapon's music); ATRAC3plus silent |
+| sceAtracDecodeData | basic: ATRAC3 (Patapon's music) and ATRAC3plus (Ridge Racer's) decode |
 | sceAtracGetRemainFrame, GetStreamDataInfo, AddStreamData, GetNextSample, GetMaxSample, GetNextDecodePosition, GetSoundSample | basic (Patapon) |
 | sceAtracGetBitrate, GetChannel, SetLoopNum, GetLoopStatus, GetBufferInfoForReseting, ResetPlayPosition, GetSecondBufferInfo, SetSecondBuffer, GetInternalErrorInfo | basic |
 

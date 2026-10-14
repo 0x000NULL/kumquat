@@ -1,5 +1,5 @@
-//! sceAtrac3plus (pspatrac3.h): ATRAC3 decodes (codec/atrac3.rs, from the clean-room spec);
-//! ATRAC3plus is silent until its decoder lands. Every call behaves as for a real RIFF file: its
+//! sceAtrac3plus (pspatrac3.h): ATRAC3 and ATRAC3plus decode (codec/atrac3.rs, atrac3plus.rs,
+//! each from its clean-room spec). Every call behaves as for a real RIFF file: its
 //! length, channels, frame size, encoder delay and loop points come from the header (docs/spec/
 //! atrac3.md §1), streaming data is asked for and consumed at the encoded rate, loops wrap.
 //!
@@ -11,12 +11,17 @@
 //!   that holds the whole file is the same rule). GetStreamDataInfo offers the contiguous free
 //!   span after the last byte read, never over bytes not yet decoded.
 //! - DecodeData returns one frame's samples from the position to the frame's end (shorter at the
-//!   skip, the loop end and the end), interleaved s16 per the file's channels. A loop goes back to
-//!   its start once past its inclusive end; the decoder keeps its state across the jump.
+//!   skip, the loop end and the end) as interleaved stereo s16: a mono file comes out on both
+//!   sides (Ridge Racer steps its output by 4 bytes a sample for its mono file). A loop goes back to
+//!   its start once past its inclusive end.
+//! - The decoder runs frame after frame; at any jump (the start, a reset of the play position, a
+//!   loop) it starts afresh and is primed with the two frames before, their output discarded
+//!   (docs/spec/atrac3plus.md §17.2), when those bytes are still in the buffer. So the start and a
+//!   loop sound as a straight decode of the file would.
 #![allow(non_snake_case)]
 
 use super::{Ctx, Library};
-use crate::codec::atrac3;
+use crate::codec::{atrac3, atrac3plus};
 use crate::func;
 
 const ERR_PARAM: u32 = 0x8063_0001;
@@ -33,6 +38,31 @@ const ERR_ALL_DECODED: u32 = 0x8063_0024;
 const AT3PLUS: u32 = 0x1000;
 const AT3: u32 = 0x1001;
 const IDS: usize = 6;
+
+/// A context's decoder (boxed in [`Atrac`], so the variants' sizes do not matter).
+#[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)]
+pub enum Codec {
+    At3(atrac3::Decoder),
+    At3Plus(atrac3plus::Decoder),
+}
+
+impl Codec {
+    /// One frame into `out` (the file's channels, interleaved); false when it failed (silence).
+    fn decode(&mut self, frame: &[u8], out: &mut [i16]) -> bool {
+        match self {
+            Codec::At3(d) => d.decode(frame, out).is_ok(),
+            Codec::At3Plus(d) => d.decode(frame, out).is_ok(),
+        }
+    }
+
+    fn reset(&mut self) {
+        match self {
+            Codec::At3(d) => d.reset(),
+            Codec::At3Plus(d) => d.reset(),
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Atrac {
@@ -58,10 +88,13 @@ pub struct Atrac {
     /// Bytes of the file read into the buffer so far (streaming), and consumed by decoding.
     pub file_read: u32,
     pub consumed: u32,
+    /// The first file offset the buffer has held since its last restart (a loop or a reset of
+    /// the play position refills it from there).
+    pub valid_from: u32,
     /// ATRAC3's joint-stereo flag.
     pub joint: bool,
-    /// The decoder (ATRAC3), and the last frame it decoded with that frame's index.
-    pub dec: Option<Box<atrac3::Decoder>>,
+    /// The decoder, and the last frame it decoded (stereo) with that frame's index.
+    pub dec: Option<Box<Codec>>,
     pub frame: Option<(u32, Vec<i16>)>,
     /// Frames that failed to decode (played as silence).
     pub errors: u32,
@@ -79,6 +112,14 @@ impl Atrac {
     /// One past the last sample (absolute).
     fn end(&self) -> u32 {
         self.total_samples + self.skip
+    }
+
+    /// Frame k's bytes, when the ring still holds them.
+    fn frame_bytes(&self, mem: &crate::mem::Memory, k: u32) -> Option<Vec<u8>> {
+        let start = self.data_off + k * self.block_align;
+        let lo = self.valid_from.max(self.file_read.saturating_sub(self.buf_size));
+        (start >= lo && start + self.block_align <= self.file_read)
+            .then(|| (0..self.block_align).map(|i| mem.peek8(self.buf + (start + i) % self.buf_size)).collect())
     }
 
     fn remain_frames(&self) -> i32 {
@@ -229,9 +270,12 @@ fn set_data(c: &mut Ctx, id: usize, buf: u32, read: u32, size: u32) -> Result<()
     a.pos = a.skip;
     a.consumed = a.byte_of(a.pos);
     a.loaded = true;
-    if a.codec == AT3 {
-        a.dec = Some(Box::new(atrac3::Decoder::new(a.channels as usize, a.block_align as usize, a.joint)));
-    }
+    let ch = a.channels as usize;
+    a.dec = Some(Box::new(if a.codec == AT3 {
+        Codec::At3(atrac3::Decoder::new(ch, a.block_align as usize, a.joint))
+    } else {
+        Codec::At3Plus(atrac3plus::Decoder::new(ch))
+    }));
     c.k.atrac[id] = Some(a);
     Ok(())
 }
@@ -282,8 +326,9 @@ fn sceAtracSetHalfwayBufferAndGetID(c: &mut Ctx) {
     }
 }
 
-/// Frame `f`'s samples (1024 a channel for ATRAC3, interleaved), decoded once: from the ring
-/// when its bytes have arrived, else silence. ATRAC3plus: silence for now.
+/// Frame `f`'s samples as interleaved stereo (1024 a channel for ATRAC3, 2048 for ATRAC3plus),
+/// decoded once: from the ring when its bytes are there, else silence. After a jump the decoder
+/// is reset and primed with the two frames before `f`.
 fn frame_pcm(c: &mut Ctx, id: usize, f: u32) -> Vec<i16> {
     let a = c.k.atrac[id].as_mut().unwrap();
     if let Some((k, pcm)) = &a.frame
@@ -291,18 +336,27 @@ fn frame_pcm(c: &mut Ctx, id: usize, f: u32) -> Vec<i16> {
     {
         return pcm.clone();
     }
-    let n = (a.frame_samples * a.channels) as usize;
-    let mut pcm = vec![0i16; n];
-    let start = a.data_off + f * a.block_align;
-    let ready = start + a.block_align <= a.file_read || a.all_on_memory();
-    if let Some(dec) = a.dec.as_mut()
-        && ready
-    {
-        let (buf, size) = (a.buf, a.buf_size);
-        let bytes: Vec<u8> = (0..a.block_align).map(|i| c.mem.peek8(buf + (start + i) % size)).collect();
-        if dec.decode(&bytes, &mut pcm).is_err() {
+    let mut pcm = vec![0i16; (a.frame_samples * a.channels) as usize];
+    let follows = a.frame.as_ref().is_some_and(|(k, _)| k + 1 == f);
+    if let Some(mut dec) = a.dec.take() {
+        if !follows {
+            dec.reset();
+            for k in f.saturating_sub(2)..f {
+                if let Some(bytes) = a.frame_bytes(c.mem, k) {
+                    dec.decode(&bytes, &mut pcm);
+                }
+            }
+            pcm.fill(0);
+        }
+        if let Some(bytes) = a.frame_bytes(c.mem, f)
+            && !dec.decode(&bytes, &mut pcm)
+        {
             a.errors += 1;
         }
+        a.dec = Some(dec);
+    }
+    if a.channels == 1 {
+        pcm = pcm.iter().flat_map(|&s| [s, s]).collect();
     }
     a.frame = Some((f, pcm.clone()));
     pcm
@@ -329,7 +383,7 @@ fn sceAtracDecodeData(c: &mut Ctx) {
     let fs = a.frame_samples.max(1);
     let (f, from) = (a.pos / fs, a.pos % fs);
     let n = (fs - from).min(limit - a.pos);
-    let ch = a.channels.max(1);
+    let ch = 2;
     let pcm = frame_pcm(c, id, f);
     let a = c.k.atrac[id].as_mut().unwrap();
     a.pos += n;
@@ -346,6 +400,7 @@ fn sceAtracDecodeData(c: &mut Ctx) {
             // Streaming restarts from the loop start: the game reads from there again.
             a.consumed = a.byte_of(start);
             a.file_read = a.consumed;
+            a.valid_from = a.consumed;
         }
     }
     let ended = match a.loop_points {
@@ -533,6 +588,7 @@ fn sceAtracResetPlayPosition(c: &mut Ctx) {
             if !a.all_on_memory() {
                 a.consumed = a.byte_of(sample);
                 a.file_read = (a.consumed + written).min(a.file_size);
+                a.valid_from = a.consumed;
             }
             c.ret(0)
         }
@@ -561,4 +617,71 @@ fn sceAtracGetInternalErrorInfo(c: &mut Ctx) {
     let p = c.arg(1);
     out32(c, p, 0);
     c.ret(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::codec::atrac3plus;
+
+    /// A mono ATRAC3plus RIFF of `frames` copies of docs/spec/atrac3plus.md §18.2's frame, with
+    /// `fact` = (total, skip).
+    fn at3plus_file(frames: usize, total: u32, skip: u32) -> (Vec<u8>, Vec<u8>) {
+        let mut frame = vec![0x07, 0x0c, 0x00, 0x00, 0x05, 0x10, 0x17, 0x00, 0x00, 0x00, 0x30];
+        frame.resize(376, 0);
+        let mut f = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+        f.extend(52u32.to_le_bytes());
+        f.extend(0xFFFEu16.to_le_bytes());
+        f.extend(1u16.to_le_bytes());
+        f.extend(44100u32.to_le_bytes());
+        f.extend(8096u32.to_le_bytes());
+        f.extend(376u16.to_le_bytes());
+        f.extend(0u16.to_le_bytes());
+        f.extend(34u16.to_le_bytes());
+        f.extend(2048u16.to_le_bytes());
+        f.extend(4u32.to_le_bytes());
+        f.extend([0xBF, 0xAA, 0x23, 0xE9, 0x58, 0xCB, 0x71, 0x44, 0xA1, 0x19, 0xFF, 0xFA, 0x01, 0xE4, 0xCE, 0x62]);
+        f.extend([1, 0, 0x24, 0x2E, 0, 0, 0, 0, 0, 0, 0, 0]);
+        f.extend(b"fact");
+        f.extend(8u32.to_le_bytes());
+        f.extend(total.to_le_bytes());
+        f.extend(skip.to_le_bytes());
+        f.extend(b"data");
+        f.extend(((frames * 376) as u32).to_le_bytes());
+        for _ in 0..frames {
+            f.extend(&frame);
+        }
+        let size = (f.len() - 8) as u32;
+        f[4..8].copy_from_slice(&size.to_le_bytes());
+        (f, frame)
+    }
+
+    #[test]
+    fn mono_atrac3plus_decodes_to_stereo_from_the_skip() {
+        let (file, frame) = at3plus_file(5, 3 * 2048, 2048 + 100);
+        let mut mem = crate::mem::Memory::new();
+        let mut cpu = crate::cpu::Cpu::default();
+        let mut k = super::super::Kernel::new();
+        let (buf, out, vars) = (0x0890_0000, 0x0898_0000, 0x0897_0000);
+        mem.write_bytes(buf, &file);
+        let id = k.call(&mut cpu, &mut mem, "sceAtracSetDataAndGetID", &[buf, file.len() as u32]);
+        assert!(id < 6, "{id:#x}");
+        // A straight decode of the file: frame 1 follows frame 0.
+        let mut d = atrac3plus::Decoder::new(1);
+        let mut want = [[0i16; 2048]; 3];
+        for w in &mut want {
+            d.decode(&frame, w).unwrap();
+        }
+        for (call, (from, n)) in [(100usize, 1948usize), (0, 2048)].into_iter().enumerate() {
+            mem.write_bytes(out, &[0xAA; 8200]);
+            let r = k.call(&mut cpu, &mut mem, "sceAtracDecodeData", &[id, out, vars, vars + 4, vars + 8]);
+            assert_eq!((r, mem.read32(vars) as usize), (0, n), "call {call}");
+            let got = mem.read_bytes(out, n * 4 + 4);
+            for i in 0..n {
+                let l = i16::from_le_bytes([got[4 * i], got[4 * i + 1]]);
+                let r = i16::from_le_bytes([got[4 * i + 2], got[4 * i + 3]]);
+                assert_eq!((l, r), (want[call + 1][from + i], want[call + 1][from + i]), "call {call} sample {i}");
+            }
+            assert_eq!(&got[n * 4..], &[0xAA; 4], "call {call} wrote past its samples");
+        }
+    }
 }

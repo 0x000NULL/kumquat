@@ -107,3 +107,39 @@ fn patapon_atrac3_music_plays() {
     assert!(rms > 1000.0, "music nearly silent: rms {rms:.0} over {} samples", sound.len());
     assert!(clipped * 1000 < sound.len(), "{clipped} of {} samples clipped", sound.len());
 }
+
+/// M5: Ridge Racer's menu music (an ATRAC3plus stream, codec/atrac3plus.rs, mono, played as
+/// stereo) decodes and is heard. Behaviour only: with tests/inputs/ridgeracer.toml the stream
+/// plays by frames 600-1000 with no frame failing to decode, and the mix is well above the SAS
+/// voices alone there (RMS about 800).
+#[test]
+fn ridge_racer_atrac3plus_music_plays() {
+    let Some(dir) = kumquat_test::roms_dir() else { return };
+    let path = dir.join("Ridge Racer (USA) (En,Fr,De,Es,It).chd");
+    assert!(path.exists(), "KUMQUAT_ROMS is set but {} is missing", path.display());
+    let script =
+        kumquat_test::InputScript::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/inputs/ridgeracer.toml")).unwrap();
+    let mut psp = kumquat_test::open(&path).unwrap();
+    let mut sound = Vec::new();
+    for f in 1..=1000 {
+        psp.kernel.buttons = script.buttons(f - 1).unwrap();
+        psp.run_frame();
+        let now = psp.kernel.now;
+        let s = psp.kernel.audio.drain(now);
+        if f > 600 {
+            sound.extend(s);
+        }
+    }
+    let streams: Vec<_> = psp.kernel.atrac.iter().flatten().filter(|a| a.dec.is_some()).collect();
+    assert!(!streams.is_empty(), "no ATRAC3plus stream open at frame 1000");
+    assert!(
+        streams.iter().all(|a| a.errors == 0 && a.frame.is_some()),
+        "decode failed or never ran: {:?}",
+        streams.iter().map(|a| (a.errors, a.frame.as_ref().map(|f| f.0))).collect::<Vec<_>>()
+    );
+    let rms = (sound.iter().map(|&s| (s as f64).powi(2)).sum::<f64>() / sound.len().max(1) as f64).sqrt();
+    eprintln!("ridge rms {rms:.0}");
+    let clipped = sound.iter().filter(|&&s| s == i16::MAX || s == i16::MIN).count();
+    assert!(rms > 1500.0, "music missing: rms {rms:.0} over {} samples", sound.len());
+    assert!(clipped * 1000 < sound.len(), "{clipped} of {} samples clipped", sound.len());
+}
