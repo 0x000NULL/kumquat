@@ -35,6 +35,12 @@ struct Args {
     /// Print every HLE call with its arguments and result.
     #[arg(long)]
     trace_hle: bool,
+    /// After the run, write the 32 MB of user RAM (0x08000000-0x09FFFFFF) raw to this file.
+    #[arg(long)]
+    dump_ram: Option<PathBuf>,
+    /// After the run, print each thread: uid, name, priority, status, what it waits on, pc, ra.
+    #[arg(long)]
+    threads: bool,
     /// Treat the image as a self-checking test program: pass only on "<suite>: N/N passed".
     #[arg(long)]
     program: bool,
@@ -212,6 +218,24 @@ fn run(a: &Args) -> anyhow::Result<bool> {
     }
     for (name, n) in &psp.kernel.missing {
         println!("missing {name} x{n}");
+    }
+    if let Some(p) = &a.dump_ram {
+        std::fs::write(p, psp.mem.read_bytes(0x0800_0000, 32 << 20))?;
+    }
+    if a.threads {
+        for t in &psp.kernel.threads.list {
+            println!(
+                "thread {:#x} {:?} pri {:#x} {:?} {:?} pc {:08x} ra {:08x}{}",
+                t.uid,
+                t.name,
+                t.priority,
+                t.status,
+                t.wait,
+                t.ctx.pc,
+                t.ctx.r[31],
+                if psp.kernel.threads.current == Some(t.uid) { " (current)" } else { "" }
+            );
+        }
     }
     // Imports with no HLE function, called or not, by module (with --trace-hle).
     if a.trace_hle {
