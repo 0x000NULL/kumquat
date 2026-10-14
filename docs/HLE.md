@@ -57,9 +57,9 @@ name, so a test can poke a module in isolation.
 | sceIoOpen, sceIoClose, sceIoRead, sceIoWrite, sceIoLseek, sceIoLseek32 | basic (stdout/stderr to the TTY: hello) |
 | sceIoDopen, sceIoDread, sceIoDclose, sceIoGetstat, sceIoChdir | basic |
 | sceIoMkdir, sceIoRmdir, sceIoRemove, sceIoRename | basic (memory stick only) |
-| sceIoDevctl | basic: memory stick inserted, free space (1 GB, half free), the insert callback; others return 0 |
+| sceIoDevctl | basic: memory stick inserted, its state (4 = ready, mscmhc0: 0x02025801), free space (1 GB, half free), the insert callback; others return 0 |
 | sceIoIoctl | basic: UMD files' first sector, position, sector size, volume descriptor, seek (behaviour per uofw isofs) |
-| sceIoOpenAsync, CloseAsync, ReadAsync, WriteAsync, LseekAsync, Lseek32Async, IoctlAsync | basic: run at once; the result waits for Wait/Poll, the fd's callback is notified (Patapon) |
+| sceIoOpenAsync, CloseAsync, ReadAsync, WriteAsync, LseekAsync, Lseek32Async, IoctlAsync | basic: run at once; the result waits for Wait/Poll, the fd's callback is notified (Patapon). CloseAsync keeps the fd open (a callback can still be set on it) until its result is taken |
 | sceIoWaitAsync(CB), PollAsync, GetAsyncStat, SetAsyncCallback, ChangeAsyncPriority | basic |
 
 ## StdioForUser (`kernel/io.rs`)
@@ -157,6 +157,16 @@ The samples are kept on the timeline but not played yet: sound output comes with
 | sceKernelCreateMutex, DeleteMutex, LockMutex(CB), TryLockMutex, UnlockMutex, CancelMutex, ReferMutexStatus | basic (Ratchet & Clank): owner and count kernel-side, attr 0x200 recursive, 0x100 waiters by priority; unlocking to 0 hands it to the first waiter |
 | sceKernelCreateMbx, DeleteMbx, SendMbx, ReceiveMbx(CB), PollMbx, CancelReceiveMbx, ReferMbxStatus | basic (Ratchet & Clank): the queue mirrored into the packets' next words, attr 0x400 by message priority; a send to a waiting receiver goes straight to it |
 
+## ThreadManForUser, fifth table (`kernel/msgpipe.rs`)
+| Function | Status |
+|---|---|
+| sceKernelCreateMsgPipe, DeleteMsgPipe, SendMsgPipe(CB), TrySendMsgPipe, ReceiveMsgPipe(CB), TryReceiveMsgPipe, CancelMsgPipe, ReferMsgPipeStatus | basic (Patapon's movie player): a byte FIFO in host memory; sends go to waiting receivers first, receives take from waiting senders after the buffer; mode 0 whole size, 1 any bytes; try calls are all-or-nothing in mode 0; waiters in FIFO order (no priority attr) |
+
+## scePsmf (`kernel/psmf.rs`)
+| Function | Status |
+|---|---|
+| scePsmfSetPsmf, GetPsmfVersion, GetNumberOfStreams, GetNumberOfSpecificStreams, SpecifyStream, GetCurrentStreamType, GetVideoInfo | basic (Patapon): the header's stream table, kept by the psmf object's address; types 0 AVC, 1 Atrac3+, 2 PCM, 3 other |
+
 ## sceMpeg (`kernel/mpeg.rs`)
 
 AVC decodes through rusty_h264-decoder (feature `avc`) and Atrac3+ through Kumquat's own
@@ -171,6 +181,7 @@ real length (or until skipped).
 | sceMpegRegistStream, UnRegistStream, FlushAllStream, FlushStream, MallocAvcEsBuf, FreeAvcEsBuf, QueryAtracEsSize, InitAu | basic |
 | sceMpegGetAvcAu | basic: access units split at H.264 access unit delimiters in the PES payload; PTS from the PES or +3003 |
 | sceMpegGetAtracAu | basic: 2048-sample AUs on a clock from the registered stream's first Atrac PTS, each taking the next sound unit of that stream |
+| sceMpegAvcQueryYCbCrSize, AvcInitYCbCr, AvcDecodeYCbCr, AvcDecodeStopYCbCr, AvcCsc | basic (Patapon): picture buffers in Kumquat's own layout (a 16-byte header, then 4:2:0 planes); AvcCsc converts a rectangle into the frame in the handle's pixel format |
 | sceMpegAvcDecode | done with the feature `avc` (rusty_h264-decoder): the last AU decoded and converted to the handle's pixel format and stride; black without the feature or on a decode error |
 | sceMpegAvcDecodeMode, AvcDecodeStop, AvcDecodeFlush | done |
 | sceMpegAtracDecode | basic: the AU's sound unit as 2048 stereo s16 samples (mono on both sides) |

@@ -219,10 +219,9 @@ fn ridge_racer_driver_profile_saves() {
     let Some(dir) = kumquat_test::roms_dir() else { return };
     let path = dir.join("Ridge Racer (USA) (En,Fr,De,Es,It).chd");
     assert!(path.exists(), "KUMQUAT_ROMS is set but {} is missing", path.display());
-    let script = kumquat_test::InputScript::load(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/inputs/ridgeracer-profile.toml"),
-    )
-    .unwrap();
+    let script =
+        kumquat_test::InputScript::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/inputs/ridgeracer-profile.toml"))
+            .unwrap();
     let mut psp = kumquat_test::open(&path).unwrap();
     let ms = std::env::temp_dir().join(format!("kumquat-ridge-profile-{}", std::process::id()));
     std::fs::create_dir_all(&ms).unwrap();
@@ -237,4 +236,92 @@ fn ridge_racer_driver_profile_saves() {
     assert!(psp.exit().is_none(), "Ridge Racer stopped: {:?}", psp.exit());
     assert!(psp.kernel.missing.is_empty(), "missing NIDs: {:?}", psp.kernel.missing);
     assert_eq!(saved, [true, true], "no driver profile saved (PARAM.SFO, DATA.BIN) in {}", save.display());
+}
+
+/// M6 exit: Lumines' log-in character survives a restart. The game saves only once mscmhc0:'s
+/// state devctl (0x02025801) says the stick is ready. On a fresh stick, creating the character
+/// writes ULUS10002LUMINES. A second boot on that stick loads it, and one press at the title goes
+/// straight to the main menu, while the same press on an empty stick asks for a name.
+#[test]
+fn lumines_save_survives_a_restart() {
+    let Some(dir) = kumquat_test::roms_dir() else { return };
+    let path = dir.join("Lumines - Puzzle Fusion (USA) (En,Ja).chd");
+    assert!(path.exists(), "KUMQUAT_ROMS is set but {} is missing", path.display());
+    let script =
+        kumquat_test::InputScript::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/inputs/lumines.toml")).unwrap();
+    let tmp = std::env::temp_dir().join(format!("kumquat-lumines-save-{}", std::process::id()));
+    let (ms, empty) = (tmp.join("saved"), tmp.join("empty"));
+    std::fs::create_dir_all(&ms).unwrap();
+    std::fs::create_dir_all(&empty).unwrap();
+
+    let mut psp = kumquat_test::open(&path).unwrap();
+    psp.kernel.io.ms_root = Some(ms.clone());
+    for f in 1..=2400 {
+        psp.kernel.buttons = script.buttons(f - 1).unwrap();
+        psp.run_frame();
+    }
+    let save = ms.join("PSP/SAVEDATA/ULUS10002LUMINES");
+    let saved = ["PARAM.SFO", "DATA.BIN"].map(|n| save.join(n).is_file());
+
+    // The second boot: CROSS at the title only.
+    let cross = kumquat_test::button_bit("CROSS").unwrap();
+    let boot = |stick: &std::path::Path| {
+        let mut psp = kumquat_test::open(&path).unwrap();
+        psp.kernel.io.ms_root = Some(stick.to_path_buf());
+        psp.kernel.trace = Some(Vec::new());
+        for f in 1..=1500 {
+            psp.kernel.buttons = if (1150..1154).contains(&f) { cross } else { 0 };
+            psp.run_frame();
+        }
+        let loaded = psp.kernel.trace.take().unwrap().iter().any(|l| l.contains("savedata mode 0 ULUS10002LUMINES: 0x0"));
+        (psp, loaded)
+    };
+    let (again, loaded) = boot(&ms);
+    let (fresh, fresh_loaded) = boot(&empty);
+    std::fs::remove_dir_all(&tmp).ok();
+    assert!(psp.exit().is_none() && again.exit().is_none(), "Lumines stopped");
+    assert!(psp.kernel.missing.is_empty(), "missing NIDs: {:?}", psp.kernel.missing);
+    assert_eq!(saved, [true, true], "no save (PARAM.SFO, DATA.BIN) in {}", save.display());
+    assert!(loaded, "the second boot did not load the save");
+    assert!(!fresh_loaded, "an empty stick loaded a save");
+    assert_ne!(
+        kumquat_test::frame_hash(&again),
+        kumquat_test::frame_hash(&fresh),
+        "the saved stick shows the same screen as an empty one (the log-in screen)"
+    );
+}
+
+/// M6: Patapon's NEW GAME with a memory stick plays the intro movie. It needs message pipes,
+/// scePsmf (the movie header's stream table) and sceMpeg's YCbCr decode and Csc. Before these,
+/// the game sat on the title. Behaviour only: by frame 3000 the movie has drawn many frames
+/// through sceMpegAvcCsc, and the picture is a movie frame, not the title's 32 colours.
+#[test]
+fn patapon_new_game_plays_the_intro_movie() {
+    let Some(dir) = kumquat_test::roms_dir() else { return };
+    let path = dir.join("Patapon (USA).chd");
+    assert!(path.exists(), "KUMQUAT_ROMS is set but {} is missing", path.display());
+    let script =
+        kumquat_test::InputScript::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/inputs/patapon-newgame.toml"))
+            .unwrap();
+    let ms = std::env::temp_dir().join(format!("kumquat-patapon-newgame-{}", std::process::id()));
+    std::fs::create_dir_all(&ms).unwrap();
+    let mut psp = kumquat_test::open(&path).unwrap();
+    psp.kernel.io.ms_root = Some(ms.clone());
+    psp.kernel.trace = Some(Vec::new());
+    for f in 1..=3000 {
+        psp.kernel.buttons = script.buttons(f - 1).unwrap();
+        psp.run_frame();
+        if f % 100 == 0 {
+            // Keep only the movie conversions; the full trace is large.
+            psp.kernel.trace.as_mut().unwrap().retain(|l| l.contains("sceMpegAvcCsc("));
+        }
+    }
+    std::fs::remove_dir_all(&ms).ok();
+    let csc = psp.kernel.trace.take().unwrap().iter().filter(|l| l.contains("sceMpegAvcCsc(") && l.ends_with("= 0x0")).count();
+    let pic = psp.picture();
+    let colours: std::collections::HashSet<&[u8]> = pic.chunks_exact(4).collect();
+    assert!(psp.exit().is_none(), "Patapon stopped: {:?}", psp.exit());
+    assert!(psp.kernel.missing.is_empty(), "missing NIDs: {:?}", psp.kernel.missing);
+    assert!(csc > 300, "only {csc} movie frames converted");
+    assert!(colours.len() > 200, "frame 3000 has {} colours: not a movie frame", colours.len());
 }

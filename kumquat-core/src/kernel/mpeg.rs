@@ -209,6 +209,11 @@ pub static MPEG: Library = Library {
         func!(sceMpegAtracDecode, 4),
         func!(sceMpegChangeGetAuMode, 3),
         func!(sceMpegChangeGetAvcAuMode, 3),
+        func!(sceMpegAvcQueryYCbCrSize, 5),
+        func!(sceMpegAvcInitYCbCr, 5),
+        func!(sceMpegAvcDecodeYCbCr, 4),
+        func!(sceMpegAvcDecodeStopYCbCr, 3),
+        func!(sceMpegAvcCsc, 5),
     ],
 };
 
@@ -687,6 +692,116 @@ fn sceMpegAvcDecode(c: &mut Ctx) {
     }
     if init != 0 {
         c.mem.write32(init, 1);
+    }
+    c.ret(0);
+}
+
+// The YCbCr path (Patapon's movies): the game sizes and initialises its own picture buffers,
+// decodes into them, then converts a rectangle into its frame buffer with sceMpegAvcCsc. Only
+// these calls read the buffers, so their layout is Kumquat's own: a 16-byte header (width,
+// height) and the 4:2:0 planes Y, Cb, Cr. Arguments as Patapon's movie code passes them.
+
+const YCBCR_HEADER: u32 = 16;
+
+fn ycbcr_size(w: u32, h: u32) -> u32 {
+    YCBCR_HEADER + w * h + 2 * (w / 2) * (h / 2)
+}
+
+/// (mpeg, mode, width, height, *size).
+fn sceMpegAvcQueryYCbCrSize(c: &mut Ctx) {
+    let (w, h, out) = (c.arg(2), c.arg(3), c.arg(4));
+    if w == 0 || h == 0 || w > 1024 || h > 1024 || out == 0 {
+        return c.ret(INVALID_VALUE);
+    }
+    c.mem.write32(out, ycbcr_size(w, h));
+    c.ret(0);
+}
+
+/// (mpeg, mode, width, height, buffer): a black picture of that size.
+fn sceMpegAvcInitYCbCr(c: &mut Ctx) {
+    let (w, h, buf) = (c.arg(2), c.arg(3), c.arg(4));
+    if w == 0 || h == 0 || w > 1024 || h > 1024 {
+        return c.ret(INVALID_VALUE);
+    }
+    c.mem.write32(buf, w);
+    c.mem.write32(buf + 4, h);
+    let luma = w * h;
+    c.mem.fill(buf + YCBCR_HEADER, 16, luma as usize);
+    c.mem.fill(buf + YCBCR_HEADER + luma, 128, (ycbcr_size(w, h) - YCBCR_HEADER - luma) as usize);
+    c.ret(0);
+}
+
+/// (mpeg, au, *buffer, *got): decodes the last AU into the picture buffer `*buffer`; `*got` is
+/// 1 when a picture came out (0 while the decoder holds it, or without the `avc` feature).
+fn sceMpegAvcDecodeYCbCr(c: &mut Ctx) {
+    let (h, bufp, got) = (handle(c, c.arg(0)), c.arg(2), c.arg(3));
+    let buf = c.mem.read32(bufp);
+    let pic = c.k.mpeg.handles.get_mut(&h).and_then(|m| {
+        let au = std::mem::take(&mut m.au);
+        m.avc.decode(&au)
+    });
+    let out = match pic {
+        Some((w, ht, y, u, v)) if buf != 0 => {
+            let (bw, bh) = (c.mem.read32(buf) as usize, c.mem.read32(buf + 4) as usize);
+            let (w, ht) = (w.min(bw), ht.min(bh));
+            let mut planes = vec![16u8; bw * bh];
+            planes.extend(std::iter::repeat_n(128u8, 2 * (bw / 2) * (bh / 2)));
+            let (cy, cb) = (bw * bh, bw * bh + (bw / 2) * (bh / 2));
+            for row in 0..ht {
+                planes[row * bw..row * bw + w].copy_from_slice(&y[row * w..row * w + w]);
+            }
+            for row in 0..ht / 2 {
+                for col in 0..w / 2 {
+                    let s = row * (w / 2) + col;
+                    planes[cy + row * (bw / 2) + col] = u[s];
+                    planes[cb + row * (bw / 2) + col] = v[s];
+                }
+            }
+            c.mem.write_bytes(buf + YCBCR_HEADER, &planes);
+            1
+        }
+        _ => 0,
+    };
+    if got != 0 {
+        c.mem.write32(got, out);
+    }
+    c.ret(0);
+}
+
+/// (mpeg, *buffer, *status): nothing is held back, so no last picture comes out.
+fn sceMpegAvcDecodeStopYCbCr(c: &mut Ctx) {
+    let status = c.arg(2);
+    if status != 0 {
+        c.mem.write32(status, 0);
+    }
+    c.ret(0);
+}
+
+/// (mpeg, buffer, range {x, y, w, h}, frame width, dest): converts that rectangle of the picture
+/// into the frame at `dest` (`frame width` pixels a line) in the handle's pixel format.
+fn sceMpegAvcCsc(c: &mut Ctx) {
+    let (h, buf, range, stride, dst) = (handle(c, c.arg(0)), c.arg(1), c.arg(2), c.arg(3), c.arg(4));
+    let fmt = c.k.mpeg.handles.get(&h).map_or(3, |m| m.pixel_format);
+    let bpp = if fmt == 3 { 4 } else { 2 };
+    let (bw, bh) = (c.mem.read32(buf) as usize, c.mem.read32(buf + 4) as usize);
+    let [x, y, w, ht] = [0, 4, 8, 12].map(|o| c.mem.read32(range + o) as usize);
+    let stride = stride.min(1024) as usize;
+    if bw == 0 || bh == 0 || bw > 1024 || bh > 1024 || stride == 0 {
+        return c.ret(INVALID_VALUE);
+    }
+    let (w, ht) = (w.min(bw.saturating_sub(x)).min(stride), ht.min(bh.saturating_sub(y)));
+    let planes = c.mem.read_bytes(buf + YCBCR_HEADER, bw * bh + 2 * (bw / 2) * (bh / 2));
+    let (cy, cb) = (bw * bh, bw * bh + (bw / 2) * (bh / 2));
+    let mut out = vec![0u8; w * bpp];
+    for row in 0..ht {
+        let (sy, ry) = (y + row, (y + row) / 2);
+        for col in 0..w {
+            let sx = x + col;
+            let ci = ry * (bw / 2) + sx / 2;
+            let p = pack(fmt, rgb(planes[sy * bw + sx], planes[cy + ci], planes[cb + ci]));
+            out[col * bpp..col * bpp + bpp].copy_from_slice(&p.to_le_bytes()[..bpp]);
+        }
+        c.mem.write_bytes(dst + (row * stride * bpp) as u32, &out);
     }
     c.ret(0);
 }

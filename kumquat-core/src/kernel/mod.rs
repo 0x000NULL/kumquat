@@ -26,9 +26,11 @@ pub mod loader;
 pub mod misc;
 pub mod modmgr;
 pub mod mpeg;
+pub mod msgpipe;
 pub mod mutex;
 pub mod nid;
 pub mod pool;
+pub mod psmf;
 pub mod rtc;
 pub mod sas;
 pub mod savedata;
@@ -90,7 +92,9 @@ static LIBRARIES: &[&Library] = &[
     &sync::THREADMAN_SYNC,
     &pool::THREADMAN_POOL,
     &mutex::THREADMAN_MUTEX,
+    &msgpipe::THREADMAN_MSGPIPE,
     &mpeg::MPEG,
+    &psmf::PSMF,
     &intr::INTR,
     &misc::SUSPEND,
     &misc::IMPOSE,
@@ -216,6 +220,7 @@ pub struct Kernel {
     pub msg_status: u32,
     /// sceMpeg's rings and handles.
     pub mpeg: mpeg::Mpeg,
+    pub psmf: psmf::Psmfs,
     pub next_vblank: u64,
     /// The pad as the frontend or an input script holds it now (sceCtrl's bits), and the nub.
     pub buttons: u32,
@@ -282,6 +287,7 @@ impl Kernel {
             osk_params: 0,
             msg_status: 0,
             mpeg: mpeg::Mpeg::default(),
+            psmf: psmf::Psmfs::default(),
             next_vblank: VBLANK_PS,
             buttons: 0,
             analog: (128, 128),

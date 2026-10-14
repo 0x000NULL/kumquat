@@ -63,6 +63,24 @@ pub enum Wait {
         uid: u32,
         out: u32,
     },
+    /// sceKernelSendMsgPipe: `done` of `size` bytes at `addr` have gone; `*out` gets the count.
+    MsgPipeSend {
+        uid: u32,
+        addr: u32,
+        size: u32,
+        done: u32,
+        mode: u32,
+        out: u32,
+    },
+    /// sceKernelReceiveMsgPipe: `done` of `size` bytes have arrived at `addr`.
+    MsgPipeReceive {
+        uid: u32,
+        addr: u32,
+        size: u32,
+        done: u32,
+        mode: u32,
+        out: u32,
+    },
     /// sceUmdWaitDriveStat: until the drive state has any of these bits.
     UmdStat(u32),
     /// An audio channel's previous buffer is still playing.
@@ -115,6 +133,7 @@ impl Wait {
             Wait::Mutex { .. } => 12,
             Wait::Vpl { .. } => 6,
             Wait::Fpl { .. } => 7,
+            Wait::MsgPipeSend { .. } | Wait::MsgPipeReceive { .. } => 8,
             Wait::ThreadEnd(_) => 9,
             Wait::LwMutex { .. } => 13,
             Wait::Vblank | Wait::Ctrl { .. } => 20,
@@ -329,6 +348,7 @@ pub enum Object {
     Fpl(super::pool::Fpl),
     Mutex(super::mutex::Mutex),
     Mbx(super::mutex::Mbx),
+    MsgPipe(super::msgpipe::MsgPipe),
 }
 
 #[derive(Clone, Debug)]

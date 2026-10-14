@@ -201,11 +201,25 @@ fn run(a: &Args) -> anyhow::Result<bool> {
         for i in 0..n {
             let pc = addr + 4 * i;
             let op = psp.mem.read32(pc);
-            println!("{pc:08x}: {op:08x}  {}", kumquat_core::cpu::disasm::disasm(op, pc));
+            let text = kumquat_core::cpu::disasm::disasm(op, pc);
+            // An import stub's syscall: name the HLE function behind it.
+            if op & 0xFC00_003F == 0x0000_000C && (op >> 6) >= kumquat_core::kernel::IMPORT_BASE {
+                println!("{pc:08x}: {op:08x}  {text}  ; {}", psp.kernel.import_name(op >> 6));
+            } else {
+                println!("{pc:08x}: {op:08x}  {text}");
+            }
         }
     }
     for (name, n) in &psp.kernel.missing {
         println!("missing {name} x{n}");
+    }
+    // Imports with no HLE function, called or not, by module (with --trace-hle).
+    if a.trace_hle {
+        for m in &psp.kernel.modules {
+            for name in &m.missing {
+                eprintln!("unlinked {} {name}", m.path);
+            }
+        }
     }
     let mut ok = true;
     match psp.exit() {

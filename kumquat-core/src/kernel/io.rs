@@ -48,6 +48,9 @@ pub struct Io {
     pub async_results: BTreeMap<u32, u64>,
     /// sceIoSetAsyncCallback: (callback uid, argument) by fd.
     pub async_callbacks: BTreeMap<u32, (u32, u32)>,
+    /// fds closed by sceIoCloseAsync: still open (a callback can be set on them) until the
+    /// close's result is taken.
+    pub closing: std::collections::BTreeSet<u32>,
 }
 
 /// A path split into its device and the path on it ("/PSP_GAME/SYSDIR").
@@ -225,7 +228,16 @@ fn sceIoOpen(c: &mut Ctx) {
 
 fn sceIoClose(c: &mut Ctx) {
     let fd = c.arg(0);
-    match c.k.io.fds.remove(&fd) {
+    close_fd(c, fd);
+}
+
+/// Closes `fd` and drops its async state, so a reused fd number starts clean.
+fn close_fd(c: &mut Ctx, fd: u32) {
+    let io = &mut c.k.io;
+    io.async_results.remove(&fd);
+    io.async_callbacks.remove(&fd);
+    io.closing.remove(&fd);
+    match io.fds.remove(&fd) {
         Some(_) => c.ret(0),
         None if fd <= STDERR => c.ret(0),
         None => c.ret(ERRNO_INVALID_FILE_DESCRIPTOR),
@@ -517,6 +529,12 @@ fn sceIoDevctl(c: &mut Ctx) {
                 c.mem.write32(outdata, inserted as u32);
             }
         }
+        // The stick's state (mscmhc0:): 4 when it is in and usable, 0 with none.
+        0x0202_5801 => {
+            if outdata != 0 {
+                c.mem.write32(outdata, if inserted { 4 } else { 0 });
+            }
+        }
         // Register an insert/eject callback: told at once that a stick is in (arg 1).
         0x0241_5821 | 0x0241_5823 => {
             let cb = if indata != 0 { c.mem.read32(indata) } else { 0 };
@@ -722,9 +740,16 @@ fn sceIoOpenAsync(c: &mut Ctx) {
     c.ret(fd);
 }
 
+/// The fd stays open until the close's result is taken (WaitAsync/PollAsync), as on hardware:
+/// games set the async callback after starting the close and wait for it to fire.
 fn sceIoCloseAsync(c: &mut Ctx) {
     let fd = c.arg(0);
-    async_op(c, fd, false, sceIoClose);
+    if !c.k.io.fds.contains_key(&fd) {
+        return c.ret(ERRNO_INVALID_FILE_DESCRIPTOR);
+    }
+    c.k.io.closing.insert(fd);
+    c.ret(0);
+    async_op(c, fd, false, |c| c.ret(0));
 }
 
 fn sceIoReadAsync(c: &mut Ctx) {
@@ -755,6 +780,9 @@ fn take_async(c: &mut Ctx, fd: u32, res: u32) {
             if res != 0 {
                 c.mem.write32(res, v as u32);
                 c.mem.write32(res + 4, (v >> 32) as u32);
+            }
+            if c.k.io.closing.contains(&fd) {
+                close_fd(c, fd);
             }
             c.ret(0);
         }

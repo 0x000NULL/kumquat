@@ -1,0 +1,11 @@
+# Patapon with a memory stick (M6): the title comes up with CONTINUE selected; UP selects NEW GAME
+# and X starts the intro movie (scePsmf, then sceMpeg's YCbCr path).
+[[step]]
+at = 1250
+buttons = ["UP"]
+frames = 4
+
+[[step]]
+at = 1300
+buttons = ["CROSS"]
+frames = 4
