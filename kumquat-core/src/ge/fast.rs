@@ -2,12 +2,21 @@
 //! and the texel fetch specialised by format and filter. It covers what the titles draw most
 //! with (a texture without mipmaps, the texture function, the alpha test, depth,
 //! blending, dithering, the write mask) and leaves the rest to `fragment`: clear mode, fog, logic
-//! ops, the colour test, stencil, mipmaps, and rows whose framebuffer or depth bytes are not one
-//! run of VRAM or overlap a texture in VRAM.
+//! ops, the colour test, stencil, mipmaps, and rows whose framebuffer, depth and (in VRAM)
+//! texture bytes are not disjoint runs of memory.
 //!
 //! Each pixel makes the same reads and writes, in the same order and with the same arithmetic,
 //! as `fragment` (sharing its helpers). `Ge::plain` turns the fast path off;
 //! `fast_paths_match_the_plain_rasteriser` draws scenes both ways and compares VRAM.
+//!
+//! A large primitive is drawn in row bands on the worker pool (`Ge::threads`, 1 = none): more
+//! bands than threads, taken from a shared queue as threads come free, so slow cores take fewer.
+//! Bands are disjoint slices of VRAM (rows cannot overlap: every pixel's x is below both
+//! strides), each row is drawn exactly as on one thread, and the draw is over before the GE
+//! goes on, so the result is the same whatever the thread count.
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::Ge;
 use super::raster::{Pipe, blend, fb_mask, pack, test, tex_func, unpack};
@@ -31,6 +40,33 @@ pub(super) struct Px {
 /// `span`'s format when the primitive is untextured.
 const UNTEXTURED: u32 = 0xFE;
 
+/// The VRAM offset of `len` bytes from `addr` when they are one run inside one mirror.
+fn vram_run(addr: u32, len: usize) -> Option<usize> {
+    let last = addr.checked_add(len as u32)?.checked_sub(1)?;
+    let vram = |a: u32| a & 0xFF80_0000 == VRAM_BASE;
+    (vram(addr) && vram(last) && addr / VRAM_SIZE == last / VRAM_SIZE).then_some((addr & (VRAM_SIZE - 1)) as usize)
+}
+
+/// The texture's bytes (empty when untextured) and the colour and depth ranges of VRAM (offset,
+/// length) to draw into, all disjoint; `None` when they are not.
+fn buffers<'m>(
+    mem: &'m mut Memory,
+    t: Option<&Texture>,
+    fb: (usize, usize),
+    zb: (usize, usize),
+) -> Option<(&'m [u8], &'m mut [u8], &'m mut [u8])> {
+    match t {
+        None => {
+            let [f, z] = crate::mem::split_many(&mut mem.vram, [fb, zb])?;
+            Some((&[], f, z))
+        }
+        Some(t) => {
+            let (src, [f, z]) = mem.ge_texture(t.addr, t.source_len(), [fb, zb])?;
+            Some((src, f, z))
+        }
+    }
+}
+
 impl Ge {
     /// The fast path for a primitive drawn with `p`, if its state is one the fast path covers.
     /// Call it after the primitive has set its LOD.
@@ -53,74 +89,136 @@ impl Ge {
     }
 
     /// Draws pixels x0..x1 of row y, `px(x)` giving each one's attributes. Returns false, having
-    /// drawn nothing, when the row's framebuffer or depth bytes are not one run of VRAM, or the
-    /// texture is not one run of memory clear of them: the caller draws that row through
-    /// `fragment`.
+    /// drawn nothing, when the row's colour, depth and texture bytes are not disjoint runs of
+    /// memory: the caller draws that row through `fragment`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn fast_span(&mut self, mem: &mut Memory, p: &Pipe, f: &Fast, y: i32, x0: i32, x1: i32, px: impl Fn(i32) -> Px) -> bool {
         if x0 >= x1 {
             return true;
         }
-        // A row's bytes from `base`, as a VRAM offset, when they are one run inside one mirror.
-        let run = |base: u32, stride: u32, bpp: u32| {
-            let first = base + (y as u32 * stride + x0 as u32) * bpp;
-            let last = base + (y as u32 * stride + x1 as u32) * bpp - 1;
-            let vram = |a: u32| a & 0xFF80_0000 == VRAM_BASE;
-            (vram(first) && vram(last) && first / VRAM_SIZE == last / VRAM_SIZE).then_some((first & (VRAM_SIZE - 1)) as usize)
-        };
+        let n = (x1 - x0) as usize;
         let bpp = if p.fb_fmt == 3 { 4 } else { 2 };
-        let Some(fb) = run(p.fb, p.fb_stride, bpp as u32) else {
+        let Some(fb) = vram_run(p.fb + (y as u32 * p.fb_stride + x0 as u32) * bpp as u32, n * bpp) else {
+            return false;
+        };
+        let zb = if p.depth.is_some() || p.depth_write {
+            let Some(zb) = vram_run(p.zb + (y as u32 * p.zb_stride + x0 as u32) * 2, n * 2) else {
+                return false;
+            };
+            (zb, n * 2)
+        } else {
+            (0, 0)
+        };
+        let Some((src, fbuf, zbuf)) = buffers(mem, f.tex.as_ref().map(|t| &t.0), (fb, n * bpp), zb) else {
+            return false;
+        };
+        self.pixels += draw(f, &self.clut_rgba, src, fbuf, zbuf, &Row { p, y, x0, x1 }, &px);
+        true
+    }
+
+    /// Draws rows y0..y1 of a primitive in bands on the worker pool, when there is one, the
+    /// bounding box (x from x_min below x_max) holds at least `thread_min` pixels, and the bands
+    /// can be disjoint. `rows(y)` gives a row's run [l, r) and a value `px` takes with each x.
+    /// Returns false, having drawn nothing, otherwise: the caller then draws row by row.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn fast_rows<R>(
+        &mut self,
+        mem: &mut Memory,
+        p: &Pipe,
+        f: &Fast,
+        (y0, y1): (i32, i32),
+        (x_min, x_max): (i32, i32),
+        rows: impl Fn(i32) -> (i32, i32, R) + Sync,
+        px: impl Fn(&R, i32) -> Px + Sync,
+    ) -> bool {
+        if y0 >= y1 || x_min >= x_max || ((y1 - y0) as u64) * ((x_max - x_min) as u64) < self.thread_min || x_min < 0 {
+            return false;
+        }
+        let Some(pool) = self.pool() else {
             return false;
         };
         let zb_used = p.depth.is_some() || p.depth_write;
+        let (fs, zs) = (p.fb_stride as usize, p.zb_stride as usize);
+        if x_max as usize > fs || (zb_used && x_max as usize > zs) {
+            return false;
+        }
+        let bpp = if p.fb_fmt == 3 { 4 } else { 2 };
+        let n_rows = (y1 - y0) as usize;
+        let Some(fb) = vram_run(p.fb + (y0 as u32 * fs as u32) * bpp as u32, n_rows * fs * bpp) else {
+            return false;
+        };
         let zb = if zb_used {
-            let Some(zb) = run(p.zb, p.zb_stride, 2) else {
+            let Some(zb) = vram_run(p.zb + (y0 as u32 * zs as u32) * 2, n_rows * zs * 2) else {
                 return false;
             };
-            zb
+            (zb, n_rows * zs * 2)
         } else {
-            0
+            (0, 0)
         };
-        let n = match &f.tex {
-            None => {
-                let row = Row { p, fb, zb, y, x0, x1 };
-                span::<UNTEXTURED, false>(&row, None, &[], &self.clut_rgba, &mut mem.vram, &px)
-            }
-            Some((t, linear)) => {
-                // The row's bytes in VRAM: [lo, hi), colour and (if used) depth.
-                let n = (x1 - x0) as usize;
-                let (lo, hi) = if zb_used { (fb.min(zb), (fb + n * bpp).max(zb + n * 2)) } else { (fb, fb + n * bpp) };
-                let Some((src, vram, base)) = mem.ge_split(t.addr, t.source_len(), lo, hi) else {
-                    return false;
+        let Some((src, fbuf, zbuf)) = buffers(mem, f.tex.as_ref().map(|t| &t.0), (fb, n_rows * fs * bpp), zb) else {
+            return false;
+        };
+        // More bands than threads, so a slow core holds up the draw by at most one band.
+        let band = n_rows.div_ceil((pool.threads() * 4).min(n_rows));
+        let mut zchunks = zbuf.chunks_mut((band * zs * 2).max(1));
+        let queue = Mutex::new(fbuf.chunks_mut(band * fs * bpp).enumerate().map(move |(k, fc)| (k, fc, zchunks.next().unwrap_or(&mut []))));
+        let total = AtomicU64::new(0);
+        let clut = &*self.clut_rgba;
+        pool.run(&|| {
+            loop {
+                let Some((k, fc, zc)) = queue.lock().unwrap_or_else(|e| e.into_inner()).next() else {
+                    break;
                 };
-                let row = Row { p, fb: fb - base, zb: if zb_used { zb - base } else { 0 }, y, x0, x1 };
-                let (t, clut) = (Some(t), &*self.clut_rgba);
-                match (t.unwrap().format, linear) {
-                    (3, false) => span::<3, false>(&row, t, src, clut, vram, &px),
-                    (3, true) => span::<3, true>(&row, t, src, clut, vram, &px),
-                    (4, false) => span::<4, false>(&row, t, src, clut, vram, &px),
-                    (4, true) => span::<4, true>(&row, t, src, clut, vram, &px),
-                    (5, false) => span::<5, false>(&row, t, src, clut, vram, &px),
-                    (5, true) => span::<5, true>(&row, t, src, clut, vram, &px),
-                    (_, false) => span::<ANY_FORMAT, false>(&row, t, src, clut, vram, &px),
-                    (_, true) => span::<ANY_FORMAT, true>(&row, t, src, clut, vram, &px),
+                let mut n = 0;
+                for j in 0..band {
+                    let y = y0 + (k * band + j) as i32;
+                    if y >= y1 {
+                        break;
+                    }
+                    let (l, r, ctx) = rows(y);
+                    if l >= r {
+                        continue;
+                    }
+                    let fb = &mut fc[(j * fs + l as usize) * bpp..(j * fs + r as usize) * bpp];
+                    let zb: &mut [u8] = if zb_used { &mut zc[(j * zs + l as usize) * 2..(j * zs + r as usize) * 2] } else { &mut [] };
+                    n += draw(f, clut, src, fb, zb, &Row { p, y, x0: l, x1: r }, &|x| px(&ctx, x));
                 }
+                total.fetch_add(n, Ordering::Relaxed);
             }
-        };
-        self.pixels += n;
+        });
+        self.pixels += total.load(Ordering::Relaxed);
         true
     }
 }
 
-/// One row's place: the state, the offsets of pixel x0's colour and depth in the slice drawn
-/// into, and the run.
+/// One row: the state, its y and its run [x0, x1).
 struct Row<'a> {
     p: &'a Pipe,
-    fb: usize,
-    zb: usize,
     y: i32,
     x0: i32,
     x1: i32,
+}
+
+/// `span` for the primitive's texture format and filter. `fbuf` and `zbuf` start at pixel x0's
+/// colour and depth (`zbuf` is empty without depth).
+fn draw(f: &Fast, clut: &[[u8; 4]; 512], src: &[u8], fbuf: &mut [u8], zbuf: &mut [u8], row: &Row, px: &impl Fn(i32) -> Px) -> u64 {
+    match &f.tex {
+        None => span::<UNTEXTURED, false>(row, None, src, clut, fbuf, zbuf, px),
+        Some((t, linear)) => {
+            let format = t.format;
+            let t = Some(t);
+            match (format, linear) {
+                (3, false) => span::<3, false>(row, t, src, clut, fbuf, zbuf, px),
+                (3, true) => span::<3, true>(row, t, src, clut, fbuf, zbuf, px),
+                (4, false) => span::<4, false>(row, t, src, clut, fbuf, zbuf, px),
+                (4, true) => span::<4, true>(row, t, src, clut, fbuf, zbuf, px),
+                (5, false) => span::<5, false>(row, t, src, clut, fbuf, zbuf, px),
+                (5, true) => span::<5, true>(row, t, src, clut, fbuf, zbuf, px),
+                (_, false) => span::<ANY_FORMAT, false>(row, t, src, clut, fbuf, zbuf, px),
+                (_, true) => span::<ANY_FORMAT, true>(row, t, src, clut, fbuf, zbuf, px),
+            }
+        }
+    }
 }
 
 /// `fragment` for each pixel of a row (see the module comment), with the texture's format `FMT`
@@ -131,7 +229,8 @@ fn span<const FMT: u32, const LIN: bool>(
     t: Option<&Texture>,
     src: &[u8],
     clut: &[[u8; 4]; 512],
-    vram: &mut [u8],
+    fbuf: &mut [u8],
+    zbuf: &mut [u8],
     px: &impl Fn(i32) -> Px,
 ) -> u64 {
     let p = r.p;
@@ -159,18 +258,18 @@ fn span<const FMT: u32, const LIN: bool>(
         {
             continue;
         }
-        let fo = r.fb + i * bpp;
-        let dst = unpack(p.fb_fmt, read(vram, fo, fb32));
+        let fo = i * bpp;
+        let dst = unpack(p.fb_fmt, read(fbuf, fo, fb32));
         let stencil = dst[3];
-        let zo = r.zb + i * 2;
+        let zo = i * 2;
         if let Some(func) = p.depth {
-            let dz = u16::from_le_bytes([vram[zo], vram[zo + 1]]) as u32;
+            let dz = u16::from_le_bytes([zbuf[zo], zbuf[zo + 1]]) as u32;
             if !test(func, zi, dz) {
                 continue;
             }
         }
         if p.depth_write {
-            vram[zo..zo + 2].copy_from_slice(&(zi as u16).to_le_bytes());
+            zbuf[zo..zo + 2].copy_from_slice(&(zi as u16).to_le_bytes());
         }
         if let Some((sa, da, op, fa, fb)) = p.blend {
             col = blend(col, dst, sa, da, op, fa, fb);
@@ -181,25 +280,21 @@ fn span<const FMT: u32, const LIN: bool>(
                 *c = (*c as i32 + d).clamp(0, 255) as u32;
             }
         }
-        // The masked bits come from memory as it is now (the depth write may share it).
+        // The masked bits come from memory as it is now, as in `write_fb`.
         let v = pack(p.fb_fmt, [col[0], col[1], col[2], stencil]);
-        let v = if m != 0 { (v & !m) | (read(vram, fo, fb32) & m) } else { v };
+        let v = if m != 0 { (v & !m) | (read(fbuf, fo, fb32) & m) } else { v };
         if fb32 {
-            vram[fo..fo + 4].copy_from_slice(&v.to_le_bytes());
+            fbuf[fo..fo + 4].copy_from_slice(&v.to_le_bytes());
         } else {
-            vram[fo..fo + 2].copy_from_slice(&(v as u16).to_le_bytes());
+            fbuf[fo..fo + 2].copy_from_slice(&(v as u16).to_le_bytes());
         }
         n += 1;
     }
     n
 }
 
-/// The framebuffer value at VRAM offset `o`.
+/// The framebuffer value at offset `o`.
 #[inline(always)]
-fn read(vram: &[u8], o: usize, fb32: bool) -> u32 {
-    if fb32 {
-        u32::from_le_bytes([vram[o], vram[o + 1], vram[o + 2], vram[o + 3]])
-    } else {
-        u16::from_le_bytes([vram[o], vram[o + 1]]) as u32
-    }
+fn read(buf: &[u8], o: usize, fb32: bool) -> u32 {
+    if fb32 { u32::from_le_bytes([buf[o], buf[o + 1], buf[o + 2], buf[o + 3]]) } else { u16::from_le_bytes([buf[o], buf[o + 1]]) as u32 }
 }

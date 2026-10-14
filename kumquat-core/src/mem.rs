@@ -59,6 +59,29 @@ fn region(addr: u32) -> Region {
     }
 }
 
+/// Disjoint mutable views of `ranges` (offset, length) of `buf`, in the order given; `None` if
+/// two overlap or one runs past the end. Empty ranges overlap nothing.
+pub fn split_many<const N: usize>(buf: &mut [u8], ranges: [(usize, usize); N]) -> Option<[&mut [u8]; N]> {
+    let mut order: [usize; N] = std::array::from_fn(|i| i);
+    order.sort_by_key(|&i| ranges[i].0);
+    let mut out: [Option<&mut [u8]>; N] = std::array::from_fn(|_| None);
+    let (mut rest, mut at) = (buf, 0);
+    for i in order {
+        let (start, len) = ranges[i];
+        if len == 0 {
+            out[i] = Some(&mut []);
+            continue;
+        }
+        if start < at || start - at > rest.len() || len > rest.len() - (start - at) {
+            return None;
+        }
+        let (piece, tail) = std::mem::take(&mut rest)[start - at..].split_at_mut(len);
+        out[i] = Some(piece);
+        (rest, at) = (tail, start + len);
+    }
+    Some(out.map(|s| s.unwrap_or_default()))
+}
+
 impl Memory {
     pub fn new() -> Memory {
         Memory {
@@ -92,25 +115,17 @@ impl Memory {
     }
 
     /// For the GE's fast path: the `len` bytes at `addr` (a texture) to read, beside the VRAM
-    /// that holds offsets [lo, hi) (what is drawn) to write, and that slice's start in VRAM.
-    /// `None` when the texture is not one run of memory, or lies in VRAM between or across lo
-    /// and hi.
-    pub fn ge_split(&mut self, addr: u32, len: usize, lo: usize, hi: usize) -> Option<(&[u8], &mut [u8], usize)> {
+    /// ranges `draw` (offset, length) to write. `None` when the texture is not one run of
+    /// memory, or any of them overlap.
+    pub fn ge_texture(&mut self, addr: u32, len: usize, draw: [(usize, usize); 2]) -> Option<(&[u8], [&mut [u8]; 2])> {
         match region(addr) {
-            Region::Ram(o) => Some((self.ram.get(o..o + len)?, &mut self.vram, 0)),
-            Region::Scratch(o) => Some((self.scratch.get(o..o + len)?, &mut self.vram, 0)),
-            Region::Vram(t) if t + len <= self.vram.len() => {
-                if hi <= t {
-                    let (draw, tex) = self.vram.split_at_mut(t);
-                    Some((&tex[..len], draw, 0))
-                } else if lo >= t + len {
-                    let (tex, draw) = self.vram.split_at_mut(t + len);
-                    Some((&tex[t..], draw, t + len))
-                } else {
-                    None
-                }
+            Region::Ram(o) => Some((self.ram.get(o..o + len)?, split_many(&mut self.vram, draw)?)),
+            Region::Scratch(o) => Some((self.scratch.get(o..o + len)?, split_many(&mut self.vram, draw)?)),
+            Region::Vram(t) => {
+                let [a, b, tex] = split_many(&mut self.vram, [draw[0], draw[1], (t, len)])?;
+                Some((tex, [a, b]))
             }
-            _ => None,
+            Region::None => None,
         }
     }
 

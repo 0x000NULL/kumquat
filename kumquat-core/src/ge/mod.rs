@@ -11,6 +11,7 @@
 
 mod fast;
 mod patch;
+mod pool;
 mod raster;
 mod texture;
 mod vertex;
@@ -199,6 +200,14 @@ pub struct Ge {
     /// Draw with the plain rasteriser: every pixel of a triangle's bounding box tested, clears
     /// and texels taken one pixel at a time. The reference the fast paths must match exactly.
     pub plain: bool,
+    /// Threads that draw a large primitive's rows (the GE's own included): 1 draws on the
+    /// GE's thread alone. From KUMQUAT_GE_THREADS, else the machine's cores (at most 8).
+    pub threads: usize,
+    /// The bounding-box size, in pixels, from which a primitive is drawn on several threads
+    /// (4096 measured best on the development PC: Patapon's mid-sized 3D primitives gain, Lumines does not lose).
+    pub thread_min: u64,
+    /// The worker pool for `threads`, made on first use.
+    pool: Option<std::sync::Arc<pool::Pool>>,
     /// Counters for --stats: commands, primitives, pixels written.
     pub commands: u64,
     pub prims: u64,
@@ -212,6 +221,17 @@ pub struct Ge {
 }
 
 impl Ge {
+    /// The worker pool for `threads` (made or remade to fit), or `None` for one thread.
+    fn pool(&mut self) -> Option<std::sync::Arc<pool::Pool>> {
+        if self.threads <= 1 {
+            return None;
+        }
+        if self.pool.as_ref().is_none_or(|p| p.threads() != self.threads) {
+            self.pool = Some(std::sync::Arc::new(pool::Pool::new(self.threads - 1)));
+        }
+        self.pool.clone()
+    }
+
     /// Brings the decoded CLUT up to date with CLUT_FORMAT (before a primitive samples it).
     fn refresh_clut(&mut self) {
         let fmt = self.reg(cmd::CLUT_FORMAT) & 3;
@@ -256,6 +276,13 @@ impl Default for Ge {
             verts: Vec::new(),
             span_u: Vec::new(),
             plain: false,
+            threads: std::env::var("KUMQUAT_GE_THREADS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().min(8)))
+                .max(1),
+            thread_min: 4096,
+            pool: None,
             commands: 0,
             prims: 0,
             pixels: 0,

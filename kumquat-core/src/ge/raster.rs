@@ -300,6 +300,26 @@ impl Ge {
             (w, n[7], flat.unwrap_or([d[2], d[3], d[4], d[5]]), d[0], d[1], d[6], q)
         };
         let fast = if spans { self.fast(pipe) } else { None };
+        if let Some(f) = &fast
+            && self.fast_rows(
+                mem,
+                pipe,
+                f,
+                (min_y, max_y),
+                (min_x, max_x),
+                |y| {
+                    let fy = y as f32 + 0.5;
+                    let (l, r) = row_span(&edges, &pass, min_x, max_x, fy);
+                    (l, r, fy)
+                },
+                |&fy, x| {
+                    let (_, z, c, u, v, _, _) = at(x, fy);
+                    Px { z, c, u, v }
+                },
+            )
+        {
+            return;
+        }
         for y in min_y..max_y {
             let fy = y as f32 + 0.5;
             let (l, r) = if spans { row_span(&edges, &pass, min_x, max_x, fy) } else { (min_x, max_x) };
@@ -364,8 +384,23 @@ impl Ge {
         us.clear();
         us.extend((sx..ex).map(|x| if dx != 0.0 { ua + (ub - ua) * (x as f32 + 0.5 - pa.x) / dx } else { ua }));
         let fast = self.fast(pipe);
+        let tv_at = |y: i32| if dy != 0.0 { va + (vb - va) * (y as f32 + 0.5 - pa.y) / dy } else { va };
+        if let Some(f) = &fast
+            && self.fast_rows(
+                mem,
+                pipe,
+                f,
+                (sy, ey),
+                (sx, ex),
+                |y| (sx, ex, tv_at(y)),
+                |&tv, x| Px { z: pb.z, c: color, u: us[(x - sx) as usize], v: tv },
+            )
+        {
+            self.span_u = us;
+            return;
+        }
         for y in sy..ey {
-            let tv = if dy != 0.0 { va + (vb - va) * (y as f32 + 0.5 - pa.y) / dy } else { va };
+            let tv = tv_at(y);
             if let Some(f) = &fast
                 && self.fast_span(mem, pipe, f, y, sx, ex, |x| Px { z: pb.z, c: color, u: us[(x - sx) as usize], v: tv })
             {
@@ -831,10 +866,14 @@ mod tests {
     }
 
     /// Draws the same random scene into a fresh memory and returns VRAM and the pixel count.
-    fn scene(plain: bool, setup: u32) -> (Vec<u8>, u64) {
+    /// Mode 0 is the plain rasteriser, 1 the fast paths on one thread, 2 on four threads with
+    /// every primitive drawn in bands.
+    fn scene(mode: u32, setup: u32) -> (Vec<u8>, u64) {
         let mut ge = Ge::default();
         let mut mem = Memory::new();
-        ge.plain = plain;
+        ge.plain = mode == 0;
+        ge.threads = if mode == 2 { 4 } else { 1 };
+        ge.thread_min = 0;
         let mut rng = Rng(0x6b75_6d71 + setup as u64);
         // 64 KB of random texels in RAM and in VRAM (past the buffers), a random CLUT.
         for i in 0..0x1_0000 {
@@ -855,12 +894,14 @@ mod tests {
             3 => (0, Some(4), false, 0x100, 0, 0x100, None, Some((4, false)), false, 0x00FF_00F0, false, false),
             4 => (2, Some(3), true, 0x001, 0x101, 0x101, Some(0xA | (0xA << 4) | (1 << 8)), None, true, 0xFF00_0000, false, false),
             5 => (3, Some(1), false, 0x101, 0x101, 0x10002, Some(2 | (3 << 4)), Some((6, true)), false, 0, false, true),
-            _ => (3, Some(5), false, 0x101, 0, 0x100, Some(2 | (3 << 4)), None, false, 0, true, false),
+            6 => (3, Some(5), false, 0x101, 0, 0x100, Some(2 | (3 << 4)), None, false, 0, true, false),
+            // The depth buffer inside the colour buffer: rows alias, the fast paths step aside.
+            _ => (3, Some(5), true, 0x101, 0, 0x100, Some(2 | (3 << 4)), Some((7, true)), false, 0, false, false),
         };
         r[cmd::FBP as usize] = 0;
         r[cmd::FBW as usize] = 512;
         r[cmd::FB_FORMAT as usize] = fb_fmt;
-        r[cmd::ZBP as usize] = 0x08_8000;
+        r[cmd::ZBP as usize] = if setup == 7 { 0x04_0000 } else { 0x08_8000 };
         r[cmd::ZBW as usize] = 512;
         r[cmd::SCISSOR2 as usize] = 479 | (271 << 10);
         r[cmd::MAX_Z as usize] = 0xFFFF;
@@ -1034,13 +1075,15 @@ mod tests {
 
     #[test]
     fn fast_paths_match_the_plain_rasteriser() {
-        for setup in 0..7 {
-            let (plain, n) = scene(true, setup);
-            let (fast, m) = scene(false, setup);
-            assert_eq!(n, m, "setup {setup}: pixel counts");
+        for setup in 0..8 {
+            let (plain, n) = scene(0, setup);
             assert!(n > 100_000, "setup {setup}: the scene draws ({n} pixels)");
-            let diff = plain.iter().zip(&fast).position(|(a, b)| a != b);
-            assert_eq!(diff, None, "setup {setup}: first differing VRAM byte");
+            for mode in [1, 2] {
+                let (fast, m) = scene(mode, setup);
+                assert_eq!(n, m, "setup {setup}, mode {mode}: pixel counts");
+                let diff = plain.iter().zip(&fast).position(|(a, b)| a != b);
+                assert_eq!(diff, None, "setup {setup}, mode {mode}: first differing VRAM byte");
+            }
         }
     }
 }
