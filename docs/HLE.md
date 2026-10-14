@@ -177,14 +177,17 @@ around the decoders runs, so a movie plays for its real length (or until skipped
 
 ## sceAtrac3plus (`kernel/atrac.rs`)
 
-Silent until M5 (the codec decision comes first): each context reads the RIFF
-header (channels, frame size, sample count, loop points), streams and consumes data at the
-encoded rate, loops, and decodes to silence.
+Each context reads the RIFF header (channels, frame size, sample count, encoder delay, loop
+points), streams through its buffer as a ring, consumes data at the encoded rate and loops.
+ATRAC3 (codec 0x1001) decodes through `codec/atrac3.rs`, written from `docs/spec/atrac3.md`
+alone; ATRAC3plus (0x1000) decodes to silence until its decoder lands. Positions are absolute
+(the encoder delay included); COMPAT "Audio" has the model.
 
 | Function | Status |
 |---|---|
 | sceAtracGetAtracID, ReleaseAtracID, SetData, SetDataAndGetID, SetHalfwayBuffer, SetHalfwayBufferAndGetID | basic (Patapon) |
-| sceAtracDecodeData, GetRemainFrame, GetStreamDataInfo, AddStreamData, GetNextSample, GetMaxSample, GetNextDecodePosition, GetSoundSample | basic (silence) |
+| sceAtracDecodeData | basic: ATRAC3 decodes (Patapon's music); ATRAC3plus silent |
+| sceAtracGetRemainFrame, GetStreamDataInfo, AddStreamData, GetNextSample, GetMaxSample, GetNextDecodePosition, GetSoundSample | basic (Patapon) |
 | sceAtracGetBitrate, GetChannel, SetLoopNum, GetLoopStatus, GetBufferInfoForReseting, ResetPlayPosition, GetSecondBufferInfo, SetSecondBuffer, GetInternalErrorInfo | basic |
 
 ## sceImpose (`kernel/misc.rs`)

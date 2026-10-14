@@ -72,3 +72,38 @@ fn ridge_racer_intro_movie_decodes() {
     let lit = pic.as_chunks::<4>().0.iter().filter(|p| p[0] as u32 + p[1] as u32 + p[2] as u32 > 96).count();
     assert!(lit * 100 > pic.len() / 4 * 5, "frame 1600 is nearly black: {lit} pixels lit");
 }
+
+/// M5: Patapon's music (an ATRAC3 stream, codec/atrac3.rs) decodes and is heard. Behaviour only:
+/// with tests/inputs/patapon.toml the stream plays by frames 1800-2400 with no frame failing to
+/// decode, and the mix is loud (no SAS voice plays in that window: it is the music alone).
+#[test]
+fn patapon_atrac3_music_plays() {
+    let Some(dir) = kumquat_test::roms_dir() else { return };
+    let path = dir.join("Patapon (USA).chd");
+    assert!(path.exists(), "KUMQUAT_ROMS is set but {} is missing", path.display());
+    let script =
+        kumquat_test::InputScript::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/inputs/patapon.toml")).unwrap();
+    let mut psp = kumquat_test::open(&path).unwrap();
+    let mut sound = Vec::new();
+    for f in 1..=2400 {
+        psp.kernel.buttons = script.buttons(f - 1).unwrap();
+        psp.run_frame();
+        let now = psp.kernel.now;
+        let s = psp.kernel.audio.drain(now);
+        if f > 1800 {
+            sound.extend(s);
+        }
+    }
+    let streams: Vec<_> = psp.kernel.atrac.iter().flatten().filter(|a| a.dec.is_some()).collect();
+    assert!(!streams.is_empty(), "no ATRAC3 stream open at frame 2400");
+    assert!(
+        streams.iter().all(|a| a.errors == 0 && a.frame.is_some()),
+        "decode failed or never ran: {:?}",
+        streams.iter().map(|a| (a.errors, a.frame.as_ref().map(|f| f.0))).collect::<Vec<_>>()
+    );
+    let rms = (sound.iter().map(|&s| (s as f64).powi(2)).sum::<f64>() / sound.len().max(1) as f64).sqrt();
+    eprintln!("patapon rms {rms:.0}");
+    let clipped = sound.iter().filter(|&&s| s == i16::MAX || s == i16::MIN).count();
+    assert!(rms > 1000.0, "music nearly silent: rms {rms:.0} over {} samples", sound.len());
+    assert!(clipped * 1000 < sound.len(), "{clipped} of {} samples clipped", sound.len());
+}

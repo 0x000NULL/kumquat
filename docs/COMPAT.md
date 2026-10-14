@@ -124,7 +124,8 @@ VFPU (cpu/vfpu.rs), not confirmed on hardware:
   then (on hardware the operation would finish after the callback was set).
 - The memory stick is 1 GB with 512 MB free; its insert callback is told "inserted" when it is
   registered.
-- sceAtrac decodes silence until the ATRAC decoders land (docs/CLEAN-ROOM.md "Codecs").
+- sceAtrac decodes ATRAC3; ATRAC3plus is silent until its decoder lands (docs/CLEAN-ROOM.md
+  "Codecs"; the model under "Audio").
 
 ## Movies (sceMpeg)
 
@@ -149,9 +150,31 @@ VFPU (cpu/vfpu.rs), not confirmed on hardware:
     by each voice's effect volumes, out at EVOL when RevVON's wet switch is on. RevType's numbers
     follow the PS2 SPU2's effect modes (ps2sdk libsd: 1 room, 2-4 studio small/medium/large,
     5 hall, 6 space echo, 7 echo = psx-spx's half echo, 8 delay, 9 pipe = room; anything else
-    off), with psx-spx's preset registers. That the PSP's numbering matches is an assumption
-    to settle by ear (Ridge Racer uses 2 and 3). RevParam's delay and feedback are not applied.
+    off), with psx-spx's preset registers. That the PSP's numbering matches is an assumption,
+    which a listening check (types 2 and 3) confirms or corrects. RevParam's delay and feedback are not applied.
   - Noise, triangle and steep-wave voices play nothing.
+- sceAtrac (`kernel/atrac.rs`, ATRAC3 by `codec/atrac3.rs`). Where the spec marks the library's
+  behaviour UNKNOWN, Kumquat's model, checked against Patapon's stream (ATRAC3 joint stereo,
+  192-byte frames, `fact` = 1412173 samples + 1902 skip, loop 473275..1414074):
+  - Positions are absolute samples from the first frame, the encoder delay (`fact`'s last
+    value) included, as the `smpl` loop points are: Patapon's total + skip is its inclusive loop
+    end + 1, which fixes both choices. Playback starts at the skip and ends at total + skip.
+  - The buffer is a ring over file offsets (byte f at `buf + f % size`). GetStreamDataInfo
+    offers the contiguous span after the last byte read, up to the ring's end, never over bytes
+    not yet decoded, and no further than the file; GetBufferInfoForReseting points at the
+    frame's slot in the ring.
+  - DecodeData returns the samples from the position to its frame's end (shorter at the skip,
+    the loop end and the end), s16 interleaved per the file's channels; GetNextSample says the
+    same count. A loop jumps to its start once past its inclusive end, and a streamed one asks
+    for data again from the loop start's frame; the decoder keeps its state across the jump.
+    A frame whose bytes have not arrived plays as silence.
+  - The decoder's three open questions in the spec (§3.10 band count, §3.12 matrix selector 2,
+    §3.13 joint-stereo weight ramp) run the reference behaviour (`atrac3::Options`, all
+    true); Patapon decodes its 635 frames with no error under them, and they wait for an
+    ear check.
+- Patapon: its ATRAC3 music plays by the title (titles.rs `patapon_atrac3_music_plays`, frames
+  1800-2400: no decode error, RMS about 2650, no SAS voice in that window). Its 55 Hz bass and
+  L/R correlation (0.6) match the same file decoded whole from RAM.
   - Output mode 1 (multichannel) writes stereo like mode 0. `__sceSasCore` does not block.
 - Lumines: menu music audible (titles.rs `lumines_menu_music_plays`); 0.005% of samples clip in
   its first minute, at the mixer's s16 clamp.

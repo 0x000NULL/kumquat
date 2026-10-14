@@ -1,10 +1,22 @@
-//! sceAtrac3plus (pspatrac3.h), silent until M5 (the codec decision is made
-//! before any decoder is written): every call behaves as for a real ATRAC3/ATRAC3plus RIFF file
-//! (its length, channels, frame size and loop points are read from the header, streaming data is
-//! asked for and consumed at the encoded rate, loops wrap), but decoding writes silence.
+//! sceAtrac3plus (pspatrac3.h): ATRAC3 decodes (codec/atrac3.rs, from the clean-room spec);
+//! ATRAC3plus is silent until its decoder lands. Every call behaves as for a real RIFF file: its
+//! length, channels, frame size, encoder delay and loop points come from the header (docs/spec/
+//! atrac3.md §1), streaming data is asked for and consumed at the encoded rate, loops wrap.
+//!
+//! Kumquat's model where the spec leaves the library's behaviour UNKNOWN (COMPAT "Audio"):
+//! - Positions are absolute samples, counted from the first frame and including the `fact`
+//!   encoder delay ("skip"), as the `smpl` loop points are. Playback starts at the skip and ends
+//!   at the `fact` total plus the skip (Patapon's file: total + skip = its inclusive loop end + 1).
+//! - The buffer is a ring over file offsets: file byte f lives at `buf + f % buf_size` (a buffer
+//!   that holds the whole file is the same rule). GetStreamDataInfo offers the contiguous free
+//!   span after the last byte read, never over bytes not yet decoded.
+//! - DecodeData returns one frame's samples from the position to the frame's end (shorter at the
+//!   skip, the loop end and the end), interleaved s16 per the file's channels. A loop goes back to
+//!   its start once past its inclusive end; the decoder keeps its state across the jump.
 #![allow(non_snake_case)]
 
 use super::{Ctx, Library};
+use crate::codec::atrac3;
 use crate::func;
 
 const ERR_PARAM: u32 = 0x8063_0001;
@@ -39,11 +51,20 @@ pub struct Atrac {
     /// Loop points in samples (None: no loop in the file).
     pub loop_points: Option<(u32, u32)>,
     pub loop_num: i32,
-    /// The next sample to decode.
+    /// The encoder delay (`fact`'s last value): playback starts there.
+    pub skip: u32,
+    /// The next sample to decode (absolute: the skip included).
     pub pos: u32,
     /// Bytes of the file read into the buffer so far (streaming), and consumed by decoding.
     pub file_read: u32,
     pub consumed: u32,
+    /// ATRAC3's joint-stereo flag.
+    pub joint: bool,
+    /// The decoder (ATRAC3), and the last frame it decoded with that frame's index.
+    pub dec: Option<Box<atrac3::Decoder>>,
+    pub frame: Option<(u32, Vec<i16>)>,
+    /// Frames that failed to decode (played as silence).
+    pub errors: u32,
 }
 
 impl Atrac {
@@ -55,8 +76,9 @@ impl Atrac {
         self.data_off + (sample / self.frame_samples.max(1)) * self.block_align
     }
 
+    /// One past the last sample (absolute).
     fn end(&self) -> u32 {
-        self.total_samples
+        self.total_samples + self.skip
     }
 
     fn remain_frames(&self) -> i32 {
@@ -85,8 +107,16 @@ fn parse(c: &mut Ctx, a: &mut Atrac, buf: u32, size: u32) -> Result<(), u32> {
                 a.codec = if tag == 0x270 { AT3 } else { AT3PLUS };
                 a.channels = c.mem.read16(buf + body + 2) as u32;
                 a.block_align = c.mem.read16(buf + body + 12) as u32;
+                // ATRAC3's coding mode, extra +6 (docs/spec/atrac3.md §1.2).
+                a.joint = tag == 0x270 && len >= 26 && c.mem.read16(buf + body + 24) != 0;
             }
-            b"fact" => a.total_samples = rd32(c, body),
+            b"fact" => {
+                a.total_samples = rd32(c, body);
+                // The encoder delay is the chunk's last value (docs/spec/atrac3.md §1.3).
+                if len >= 8 {
+                    a.skip = rd32(c, body + len - 4);
+                }
+            }
             b"smpl" if len >= 0x2C => {
                 if rd32(c, body + 0x1C) > 0 {
                     a.loop_points = Some((rd32(c, body + 0x24 + 8), rd32(c, body + 0x24 + 12)));
@@ -194,10 +224,14 @@ fn set_data(c: &mut Ctx, id: usize, buf: u32, read: u32, size: u32) -> Result<()
     let mut a = Atrac { codec: c.k.atrac[id].as_ref().map_or(AT3PLUS, |a| a.codec), ..Default::default() };
     parse(c, &mut a, buf, read)?;
     a.buf = buf;
-    a.buf_size = size;
+    a.buf_size = size.max(1);
     a.file_read = read.min(a.file_size);
-    a.consumed = a.data_off;
+    a.pos = a.skip;
+    a.consumed = a.byte_of(a.pos);
     a.loaded = true;
+    if a.codec == AT3 {
+        a.dec = Some(Box::new(atrac3::Decoder::new(a.channels as usize, a.block_align as usize, a.joint)));
+    }
     c.k.atrac[id] = Some(a);
     Ok(())
 }
@@ -248,7 +282,34 @@ fn sceAtracSetHalfwayBufferAndGetID(c: &mut Ctx) {
     }
 }
 
-/// Decodes one frame as silence: writes the samples, advances, wraps at the loop end.
+/// Frame `f`'s samples (1024 a channel for ATRAC3, interleaved), decoded once: from the ring
+/// when its bytes have arrived, else silence. ATRAC3plus: silence for now.
+fn frame_pcm(c: &mut Ctx, id: usize, f: u32) -> Vec<i16> {
+    let a = c.k.atrac[id].as_mut().unwrap();
+    if let Some((k, pcm)) = &a.frame
+        && *k == f
+    {
+        return pcm.clone();
+    }
+    let n = (a.frame_samples * a.channels) as usize;
+    let mut pcm = vec![0i16; n];
+    let start = a.data_off + f * a.block_align;
+    let ready = start + a.block_align <= a.file_read || a.all_on_memory();
+    if let Some(dec) = a.dec.as_mut()
+        && ready
+    {
+        let (buf, size) = (a.buf, a.buf_size);
+        let bytes: Vec<u8> = (0..a.block_align).map(|i| c.mem.peek8(buf + (start + i) % size)).collect();
+        if dec.decode(&bytes, &mut pcm).is_err() {
+            a.errors += 1;
+        }
+    }
+    a.frame = Some((f, pcm.clone()));
+    pcm
+}
+
+/// Decodes from the position to the end of its frame (or the loop end, or the end), writes the
+/// samples, advances, wraps at the loop end.
 fn sceAtracDecodeData(c: &mut Ctx) {
     let (out, n_p, end_p, remain_p) = (c.arg(1), c.arg(2), c.arg(3), c.arg(4));
     let id = match ctx(c) {
@@ -265,9 +326,14 @@ fn sceAtracDecodeData(c: &mut Ctx) {
         out32(c, end_p, 1);
         return c.ret(ERR_ALL_DECODED);
     }
-    let n = a.frame_samples.min(limit - a.pos);
+    let fs = a.frame_samples.max(1);
+    let (f, from) = (a.pos / fs, a.pos % fs);
+    let n = (fs - from).min(limit - a.pos);
+    let ch = a.channels.max(1);
+    let pcm = frame_pcm(c, id, f);
+    let a = c.k.atrac[id].as_mut().unwrap();
     a.pos += n;
-    a.consumed = (a.consumed + a.block_align).min(a.file_read.max(a.data_off));
+    a.consumed = a.byte_of(a.pos).min(a.file_read.max(a.data_off));
     if let Some((start, e)) = a.loop_points
         && a.loop_num != 0
         && a.pos > e
@@ -286,9 +352,11 @@ fn sceAtracDecodeData(c: &mut Ctx) {
         Some(_) if a.loop_num != 0 => false,
         _ => a.pos >= a.end(),
     };
-    let (bytes, remain) = (n * a.channels * 2, a.remain_frames());
+    let remain = a.remain_frames();
     if out != 0 {
-        c.mem.fill(out, 0, bytes as usize);
+        let span = &pcm[(from * ch) as usize..((from + n) * ch) as usize];
+        let bytes: Vec<u8> = span.iter().flat_map(|s| s.to_le_bytes()).collect();
+        c.mem.write_bytes(out, &bytes);
     }
     out32(c, n_p, n);
     out32(c, end_p, ended as u32);
@@ -319,9 +387,12 @@ fn sceAtracGetStreamDataInfo(c: &mut Ctx) {
     let (ptr, avail, off) = if a.all_on_memory() {
         (a.buf, 0, a.file_size)
     } else {
+        // The ring: from the last byte read, up to the ring's end, without overwriting bytes
+        // not yet decoded, and no further than the file.
         let buffered = a.file_read.saturating_sub(a.consumed);
-        let room = a.buf_size.saturating_sub(buffered).min(a.file_size - a.file_read);
-        (a.buf, room, a.file_read)
+        let at = a.file_read % a.buf_size;
+        let room = a.buf_size.saturating_sub(buffered).min(a.buf_size - at).min(a.file_size - a.file_read);
+        (a.buf + at, room, a.file_read)
     };
     out32(c, wp, ptr);
     out32(c, avail_p, avail);
@@ -391,9 +462,10 @@ fn sceAtracGetLoopStatus(c: &mut Ctx) {
     );
 }
 
+/// The samples the next DecodeData returns: to the end of the frame, or of the data.
 fn sceAtracGetNextSample(c: &mut Ctx) {
     let p = c.arg(1);
-    with(c, |a| a.frame_samples.min(a.end().saturating_sub(a.pos)), |c, v| out32(c, p, v));
+    with(c, |a| (a.frame_samples - a.pos % a.frame_samples.max(1)).min(a.end().saturating_sub(a.pos)), |c, v| out32(c, p, v));
 }
 
 fn sceAtracGetMaxSample(c: &mut Ctx) {
@@ -431,13 +503,18 @@ fn sceAtracGetSoundSample(c: &mut Ctx) {
     );
 }
 
-/// PspBufferInfo for restarting at a sample: where to write, how much, the least to write, and
-/// the file offset to read from (the second buffer is unused).
+/// PspBufferInfo for restarting at a sample: where to write (the frame's slot in the ring), how
+/// much (to the ring's end), the least to write, and the file offset to read from (the second
+/// buffer is unused).
 fn sceAtracGetBufferInfoForReseting(c: &mut Ctx) {
     let (sample, p) = (c.arg(1), c.arg(2));
     with(
         c,
-        |a| (a.buf, a.buf_size, a.block_align, a.byte_of(sample)),
+        |a| {
+            let off = a.byte_of(sample);
+            let at = off % a.buf_size.max(1);
+            (a.buf + at, (a.buf_size - at).min(a.file_size.saturating_sub(off)), a.block_align, off)
+        },
         |c, (b, size, min, off)| {
             for (i, v) in [b, size, min, off, 0, 0, 0, 0].iter().enumerate() {
                 out32(c, p + 4 * i as u32, *v);
@@ -452,6 +529,7 @@ fn sceAtracResetPlayPosition(c: &mut Ctx) {
         Ok(id) => {
             let a = c.k.atrac[id].as_mut().unwrap();
             a.pos = sample;
+            a.frame = None;
             if !a.all_on_memory() {
                 a.consumed = a.byte_of(sample);
                 a.file_read = (a.consumed + written).min(a.file_size);

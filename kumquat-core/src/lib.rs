@@ -5,6 +5,7 @@
 //! ([`kernel`]). Boot it from a UMD image, a PBP or an ELF/PRX, then call [`Psp::run_frame`]
 //! once per vblank and read [`Psp::picture`].
 
+pub mod codec;
 pub mod cpu;
 pub mod elf;
 pub mod ge;
