@@ -156,10 +156,16 @@ fn run(a: &Args) -> anyhow::Result<bool> {
             psp.kernel.vblanks as f64 / secs
         );
         let ge = &psp.kernel.ge;
-        println!("ge: commands={} prims={} pixels={} fb={:08x?}", ge.commands, ge.prims, ge.pixels, psp.kernel.display.fb);
+        println!(
+            "ge: commands={} prims={} pixels={} capped={} unmapped_returns={} fb={:08x?}",
+            ge.commands, ge.prims, ge.pixels, ge.capped, ge.unmapped_returns, psp.kernel.display.fb
+        );
         for t in &psp.kernel.threads.list {
             println!("thread {:#x} {:?} prio={:#x} {:?} {:?} pc={:08x}", t.uid, t.name, t.priority, t.status, t.wait, t.ctx.pc);
         }
+    }
+    if psp.kernel.ge.capped > 0 {
+        eprintln!("kumquat-test: {} display list(s) hit the per-frame GE command cap (runaway lists)", psp.kernel.ge.capped);
     }
     if let Some(p) = &a.png {
         kumquat_test::write_png(&psp, p)?;

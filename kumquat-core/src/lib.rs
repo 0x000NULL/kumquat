@@ -139,6 +139,7 @@ impl Psp {
 
     /// Runs until the next vblank (or until the game exits).
     pub fn run_frame(&mut self) {
+        self.kernel.ge.budget = ge::FRAME_COMMANDS;
         let start = self.kernel.vblanks;
         while self.kernel.vblanks == start && self.kernel.exit.is_none() {
             let next = self.kernel.next_event();

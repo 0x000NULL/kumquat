@@ -90,6 +90,14 @@ VFPU (cpu/vfpu.rs), not confirmed on hardware:
   them, and take no emulated time; sceGeListSync and sceGeDrawSync never wait.
 - Without the stencil test the framebuffer's alpha (stencil) bits are left unchanged; only clear
   mode and stencil operations write them.
+- **A fetch from unmapped GE memory ends the current call (RET), or the list when no call is
+  open.** Inferred, not documented: the game runs on hardware, so the GE can't hang there; RET
+  is the minimal behaviour consistent with that (2026-10-14). Seen in Ratchet &
+  Clank, whose level list does BASE 0, CALL 0 (sceGuCallList(NULL)'s encoding); no OFFSET_ADDR or
+  ORIGIN_ADDR precedes it. Test: `a_call_into_unmapped_memory_returns`.
+- **A per-frame command cap** (`FRAME_COMMANDS`, 5M; a busy 3D frame runs some hundred
+  thousand): a runaway list ends there, `Ge::capped` counts it, and kumquat-test reports it.
+  Test: `a_runaway_list_stops_at_the_frame_budget`.
 - Pixels are sampled at integer coordinates with a top-left rule (a quad on integer corners
   covers [x0, x1) x [y0, y1), like a sprite).
 - Not yet (M3): lighting, fog, dithering, logic ops, face culling, mipmaps (level 0 only),

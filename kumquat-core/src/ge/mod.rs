@@ -208,6 +208,12 @@ pub struct Ge {
     pub thread_min: u64,
     /// The worker pool for `threads`, made on first use.
     pool: Option<std::sync::Arc<pool::Pool>>,
+    /// Commands lists may still run this frame (`FRAME_COMMANDS` at each frame's start).
+    pub budget: u64,
+    /// Lists cut short by the per-frame budget, and calls ended by a fetch from unmapped
+    /// memory (see `run`), for --stats.
+    pub capped: u64,
+    pub unmapped_returns: u64,
     /// Counters for --stats: commands, primitives, pixels written.
     pub commands: u64,
     pub prims: u64,
@@ -283,6 +289,9 @@ impl Default for Ge {
                 .max(1),
             thread_min: 4096,
             pool: None,
+            budget: FRAME_COMMANDS,
+            capped: 0,
+            unmapped_returns: 0,
             commands: 0,
             prims: 0,
             pixels: 0,
@@ -319,8 +328,10 @@ fn addr(base: u32, arg: u32) -> u32 {
     ((base << 8) & 0x0F00_0000) | (arg & 0x00FF_FFFF)
 }
 
-/// The most commands one run may execute before it is treated as runaway.
-const MAX_STEPS: u32 = 50_000_000;
+/// The most commands the lists may run in one frame: far above any title's (a busy 3D frame
+/// runs some hundred thousand), so only a runaway list reaches it; it then ends, and `capped`
+/// counts it.
+pub const FRAME_COMMANDS: u64 = 5_000_000;
 
 impl Ge {
     #[inline]
@@ -338,15 +349,36 @@ impl Ge {
         self.regs[c as usize] & 1 != 0
     }
 
-    /// Runs a list from `pc` until END, the stall address (0 = none) or a signal. Returns where
-    /// it stopped and why.
+    /// Runs a list from `pc` until END, the stall address (0 = none), a signal or the frame's
+    /// command budget. Returns where it stopped and why.
+    ///
+    /// A fetch from memory that maps to nothing ends the current call as RET would, or the list
+    /// when no call is open. Inferred, not documented: Ratchet & Clank calls address 0 (BASE 0,
+    /// CALL 0, as sceGuCallList(NULL) would emit) and runs on hardware, so the GE cannot hang
+    /// there, and ending the call is the least behaviour consistent with that.
     pub fn run(&mut self, mem: &mut Memory, mut pc: u32, stall: u32) -> (u32, Stop) {
         let mut prev = cmd::NOP;
         let mut prev_arg = 0;
         let mut prev_pc = pc;
-        for _ in 0..MAX_STEPS {
+        loop {
             if stall != 0 && (pc & 0x0FFF_FFFF) == (stall & 0x0FFF_FFFF) {
                 return (pc, Stop::Stall);
+            }
+            if self.budget == 0 {
+                self.capped += 1;
+                return (pc, Stop::End);
+            }
+            self.budget -= 1;
+            if !mem.valid(pc, 4) {
+                self.unmapped_returns += 1;
+                match self.stack.pop() {
+                    Some((ret, off)) => {
+                        pc = ret;
+                        self.offset = off;
+                        continue;
+                    }
+                    None => return (pc, Stop::End),
+                }
             }
             let word = mem.peek32(pc);
             let (c, arg) = (word >> 24, word & 0x00FF_FFFF);
@@ -389,7 +421,6 @@ impl Ge {
             prev_arg = arg;
             prev_pc = this_pc;
         }
-        (pc, Stop::End)
     }
 
     /// A SIGNAL/END pair: the behaviour is SIGNAL's bits 23:16 (behaviours as uofw's GE driver
@@ -535,5 +566,48 @@ impl Ge {
             }
             mem.write_bytes(d, &row);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mem::RAM_BASE;
+
+    fn list(mem: &mut Memory, at: u32, words: &[u32]) {
+        for (i, w) in words.iter().enumerate() {
+            mem.write32(at + 4 * i as u32, *w);
+        }
+    }
+
+    #[test]
+    fn a_call_into_unmapped_memory_returns() {
+        let (mut ge, mut mem) = (Ge::default(), Memory::new());
+        let at = RAM_BASE + 0x10_0000;
+        // BASE 0, CALL 0 (address 0 maps to nothing), then FINISH, END.
+        list(&mut mem, at, &[0x1000_0000, 0x0A00_0000, 0x0F00_0000, 0x0C00_0000]);
+        let (pc, stop) = ge.run(&mut mem, at, 0);
+        assert_eq!(stop, Stop::Finish(0));
+        assert_eq!(pc, at + 16);
+        assert!(ge.stack.is_empty());
+        assert_eq!((ge.unmapped_returns, ge.capped), (1, 0));
+        // A list that starts in unmapped memory ends at once.
+        assert_eq!(ge.run(&mut mem, 0x0000_0100, 0).1, Stop::End);
+        assert_eq!(ge.unmapped_returns, 2);
+    }
+
+    #[test]
+    fn a_runaway_list_stops_at_the_frame_budget() {
+        let (mut ge, mut mem) = (Ge::default(), Memory::new());
+        let at = RAM_BASE + 0x10_0000;
+        // BASE 0x08, JUMP to itself.
+        list(&mut mem, at, &[0x1008_0000, 0x0810_0004]);
+        ge.budget = 1000;
+        assert_eq!(ge.run(&mut mem, at, 0).1, Stop::End);
+        assert_eq!((ge.capped, ge.commands), (1, 1000));
+        // The next list in the same frame stops at once.
+        list(&mut mem, at + 64, &[0x0F00_0000, 0x0C00_0000]);
+        assert_eq!(ge.run(&mut mem, at + 64, 0).1, Stop::End);
+        assert_eq!(ge.capped, 2);
     }
 }
