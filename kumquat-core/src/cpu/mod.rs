@@ -114,6 +114,26 @@ pub struct Cpu {
     pub watch: Option<(u32, u32)>,
     #[cfg_attr(feature = "savestate", serde(skip))]
     pub watch_hits: Vec<(u32, u32, bool, u32)>,
+    /// A debugging aid (kumquat-test --break-at): each time pc reaches one of these, a
+    /// [`BreakHit`] is recorded in `break_hits`. Plain interpreter only; host-side.
+    #[cfg_attr(feature = "savestate", serde(skip))]
+    pub breaks: Vec<u32>,
+    #[cfg_attr(feature = "savestate", serde(skip))]
+    pub break_hits: Vec<BreakHit>,
+}
+
+/// A breakpoint reached (kumquat-test --break-at): the registers a caller chain needs, and the
+/// call sites found on the stack.
+#[derive(Clone, Debug)]
+pub struct BreakHit {
+    pub pc: u32,
+    pub ra: u32,
+    pub sp: u32,
+    pub args: [u32; 4],
+    pub v0: u32,
+    /// Call sites (the jal/jalr) whose return addresses sit in the stack above sp, nearest
+    /// first: a heuristic walk (a stale return address can show up), at most 12.
+    pub chain: Vec<u32>,
 }
 
 impl Default for Cpu {
@@ -132,6 +152,8 @@ impl Default for Cpu {
             blocks: None,
             watch: None,
             watch_hits: Vec::new(),
+            breaks: Vec::new(),
+            break_hits: Vec::new(),
         }
     }
 }
@@ -202,7 +224,7 @@ impl Cpu {
 
     #[inline(never)]
     fn run_plain(&mut self, mem: &mut Memory, budget: u32) -> Stop {
-        if self.watch.is_some() {
+        if self.watch.is_some() || !self.breaks.is_empty() {
             return self.run_watched(mem, budget);
         }
         for _ in 0..budget {
@@ -213,12 +235,40 @@ impl Cpu {
         Stop::Budget
     }
 
-    /// The plain interpreter, noting each load and store that reaches the watched range.
+    /// The call sites whose return addresses sit in the 1 KB of stack above `sp`.
+    fn stack_chain(&self, mem: &Memory) -> Vec<u32> {
+        let sp = self.r[29];
+        let mut chain = Vec::new();
+        for k in 0..256u32 {
+            let w = mem.peek32(sp.wrapping_add(4 * k));
+            if w & 3 != 0 || !(0x0880_0000..0x0A00_0000).contains(&(w & 0x1FFF_FFFF)) {
+                continue;
+            }
+            let call = mem.peek32(w.wrapping_sub(8));
+            let jal = call >> 26 == 3;
+            let jalr = call >> 26 == 0 && call & 0x3F == 9;
+            if jal || jalr {
+                chain.push(w.wrapping_sub(8));
+                if chain.len() == 12 {
+                    break;
+                }
+            }
+        }
+        chain
+    }
+
+    /// The plain interpreter, noting each load and store that reaches the watched range and
+    /// each breakpoint reached.
     #[inline(never)]
     fn run_watched(&mut self, mem: &mut Memory, budget: u32) -> Stop {
-        let (lo, hi) = self.watch.unwrap();
+        let (lo, hi) = self.watch.unwrap_or((1, 0));
         for _ in 0..budget {
             let pc = self.pc;
+            if self.breaks.contains(&pc) {
+                let r = &self.r;
+                let hit = BreakHit { pc, ra: r[31], sp: r[29], args: [r[4], r[5], r[6], r[7]], v0: r[2], chain: self.stack_chain(mem) };
+                self.break_hits.push(hit);
+            }
             let op = mem.read_bytes(pc, 4);
             let op = u32::from_le_bytes([op[0], op[1], op[2], op[3]]);
             let opc = op >> 26;

@@ -47,6 +47,13 @@ struct Args {
     watch: Option<String>,
     #[arg(long, default_value_t = 0)]
     watch_from: u32,
+    /// Debugging: from frame --watch-from on (plain interpreter), print each time pc reaches one
+    /// of these hex addresses (comma-separated): the frame, ra, sp, a0-a3, v0 and the call sites
+    /// found on the stack (a heuristic walk). At most --break-max hits per address.
+    #[arg(long, value_delimiter = ',')]
+    break_at: Vec<String>,
+    #[arg(long, default_value_t = 20)]
+    break_max: u32,
     /// Treat the image as a self-checking test program: pass only on "<suite>: N/N passed".
     #[arg(long)]
     program: bool,
@@ -147,16 +154,43 @@ fn run(a: &Args) -> anyhow::Result<bool> {
         }
         None => None,
     };
+    let breaks: Vec<u32> = a
+        .break_at
+        .iter()
+        .map(|b| u32::from_str_radix(b.trim().trim_start_matches("0x"), 16))
+        .collect::<Result<_, _>>()
+        .map_err(|e| anyhow::anyhow!("--break-at: {e}"))?;
+    let mut break_counts: std::collections::BTreeMap<u32, u32> = Default::default();
     for f in 0..a.frames {
         psp.kernel.buttons = script.buttons(f)?;
         if watch.is_some() && f == a.watch_from {
             psp.cpu.set_cached(false);
             psp.cpu.watch = watch;
         }
+        if !breaks.is_empty() && f == a.watch_from {
+            psp.cpu.set_cached(false);
+            psp.cpu.breaks = breaks.clone();
+        }
         if a.ge_trace == Some(f + 1) {
             psp.kernel.ge.trace = Some(Vec::new());
         }
         psp.run_frame();
+        for h in std::mem::take(&mut psp.cpu.break_hits) {
+            let n = break_counts.entry(h.pc).or_insert(0u32);
+            *n += 1;
+            if *n <= a.break_max {
+                let chain: Vec<String> = h.chain.iter().map(|c| format!("{c:08x}")).collect();
+                let [a0, a1, a2, a3] = h.args;
+                println!(
+                    "break {:08x} frame {f} ra {:08x} sp {:08x} a0 {a0:08x} a1 {a1:08x} a2 {a2:08x} a3 {a3:08x} v0 {:08x} chain {}",
+                    h.pc,
+                    h.ra,
+                    h.sp,
+                    h.v0,
+                    chain.join(" ")
+                );
+            }
+        }
         if a.wav.is_some() {
             let now = psp.kernel.now;
             sound.extend(psp.kernel.audio.drain(now));

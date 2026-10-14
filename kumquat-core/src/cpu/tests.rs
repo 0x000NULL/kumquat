@@ -238,3 +238,27 @@ fn cpu_speed() {
         );
     }
 }
+
+/// kumquat-test --break-at: a hit records ra and the call sites found on the stack.
+#[test]
+fn breakpoints_record_the_caller_chain() {
+    let jal = |t: u32| 0x0C00_0000 | ((t >> 2) & 0x03FF_FFFF);
+    let mut code = vec![0u32; 18];
+    code[0] = jal(BASE + 0x20); // the outer call: its return address is saved on the stack
+    code[2] = 0x0000_000D; // break
+    code[8] = addiu(29, 29, -16);
+    code[9] = 0xAFBF_000C; // sw ra, 12(sp)
+    code[10] = jal(BASE + 0x40); // the inner call
+    code[12] = 0x8FBF_000C; // lw ra, 12(sp)
+    code[13] = addiu(29, 29, 16);
+    code[14] = 0x03E0_0008; // jr ra
+    code[16] = 0x03E0_0008; // the leaf: jr ra
+    let cpu = run(&code, |c| {
+        c.r[29] = 0x0900_0000;
+        c.breaks = vec![BASE + 0x40];
+    });
+    assert_eq!(cpu.break_hits.len(), 1);
+    let h = &cpu.break_hits[0];
+    assert_eq!((h.pc, h.ra, h.sp), (BASE + 0x40, BASE + 0x30, 0x0900_0000 - 16));
+    assert_eq!(h.chain, vec![BASE], "the outer jal, from its return address on the stack");
+}
