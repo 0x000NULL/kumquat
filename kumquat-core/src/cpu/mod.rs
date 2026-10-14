@@ -109,11 +109,11 @@ pub struct Cpu {
     #[cfg_attr(feature = "savestate", serde(skip))]
     pub blocks: Option<cache::Blocks>,
     /// A debugging aid (kumquat-test --watch): loads and stores to [start, end) are recorded
-    /// as (pc, address, is a store) in `watch_hits`. Plain interpreter only; host-side.
+    /// as (pc, address, is a store, ra) in `watch_hits`. Plain interpreter only; host-side.
     #[cfg_attr(feature = "savestate", serde(skip))]
     pub watch: Option<(u32, u32)>,
     #[cfg_attr(feature = "savestate", serde(skip))]
-    pub watch_hits: Vec<(u32, u32, bool)>,
+    pub watch_hits: Vec<(u32, u32, bool, u32)>,
 }
 
 impl Default for Cpu {
@@ -234,7 +234,7 @@ impl Cpu {
                 let off = if matches!(opc, 0x32 | 0x36 | 0x3A | 0x3E) { (op & 0xFFFC) as i16 as i32 } else { op as i16 as i32 };
                 let phys = base.wrapping_add(off as u32) & 0x1FFF_FFFF;
                 if phys >= lo & 0x1FFF_FFFF && phys < hi & 0x1FFF_FFFF {
-                    self.watch_hits.push((pc, phys, store));
+                    self.watch_hits.push((pc, phys, store, self.r[31]));
                 }
             }
             if let Flow::Stop(s) = self.step(mem) {

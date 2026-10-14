@@ -241,15 +241,15 @@ fn run(a: &Args) -> anyhow::Result<bool> {
         std::fs::write(p, psp.mem.read_bytes(0x0800_0000, 32 << 20))?;
     }
     if watch.is_some() {
-        let mut by_pc: std::collections::BTreeMap<(u32, bool), (u64, u32, u32)> = Default::default();
-        for &(pc, addr, store) in &psp.cpu.watch_hits {
-            let e = by_pc.entry((pc, store)).or_insert((0, addr, addr));
+        let mut by_pc: std::collections::BTreeMap<(u32, bool, u32), (u64, u32, u32)> = Default::default();
+        for &(pc, addr, store, ra) in &psp.cpu.watch_hits {
+            let e = by_pc.entry((pc, store, ra)).or_insert((0, addr, addr));
             e.0 += 1;
             e.1 = e.1.min(addr);
             e.2 = e.2.max(addr);
         }
-        for ((pc, store), (n, lo, hi)) in by_pc {
-            println!("watch {pc:08x} {} x{n} addr {lo:08x}..{hi:08x}", if store { "store" } else { "load" });
+        for ((pc, store, ra), (n, lo, hi)) in by_pc {
+            println!("watch {pc:08x} {} x{n} addr {lo:08x}..{hi:08x} ra {ra:08x}", if store { "store" } else { "load" });
         }
     }
     if a.threads {
