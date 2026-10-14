@@ -24,3 +24,29 @@ fn lumines_reaches_its_first_screen() {
     assert!(lit * 100 > total * 3, "frame 300 is nearly black: {lit} of {total} pixels lit");
     assert!(lit * 100 < total * 60, "frame 300 is mostly lit, not the logo: {lit} of {total}");
 }
+
+/// M5: Lumines' menu music (SAS voices) is audible. Behaviour only: with tests/inputs/lumines.toml
+/// the log-in screens and main menu have music by frames 1700-1900, not clipped flat.
+#[test]
+fn lumines_menu_music_plays() {
+    let Some(dir) = kumquat_test::roms_dir() else { return };
+    let path = dir.join("Lumines - Puzzle Fusion (USA) (En,Ja).chd");
+    assert!(path.exists(), "KUMQUAT_ROMS is set but {} is missing", path.display());
+    let script =
+        kumquat_test::InputScript::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/inputs/lumines.toml")).unwrap();
+    let mut psp = kumquat_test::open(&path).unwrap();
+    let mut sound = Vec::new();
+    for f in 1..=1900 {
+        psp.kernel.buttons = script.buttons(f - 1).unwrap();
+        psp.run_frame();
+        let now = psp.kernel.now;
+        let s = psp.kernel.audio.drain(now);
+        if f > 1700 {
+            sound.extend(s);
+        }
+    }
+    let rms = (sound.iter().map(|&s| (s as f64).powi(2)).sum::<f64>() / sound.len().max(1) as f64).sqrt();
+    let clipped = sound.iter().filter(|&&s| s == i16::MAX || s == i16::MIN).count();
+    assert!(rms > 1000.0, "menus nearly silent: rms {rms:.0} over {} samples", sound.len());
+    assert!(clipped * 1000 < sound.len(), "{clipped} of {} samples clipped", sound.len());
+}

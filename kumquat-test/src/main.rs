@@ -20,6 +20,9 @@ struct Args {
     /// Write the picture after the last frame as a PNG.
     #[arg(long)]
     png: Option<PathBuf>,
+    /// Write the sound of the whole run as a WAV (44.1 kHz stereo s16).
+    #[arg(long)]
+    wav: Option<PathBuf>,
     /// Write the picture at these frames: --shots 30,60 writes <png stem>-30.png, ...
     #[arg(long, value_delimiter = ',')]
     shots: Vec<u32>,
@@ -119,6 +122,7 @@ fn run(a: &Args) -> anyhow::Result<bool> {
         Some(base.with_file_name(format!("{stem}-{f}.png")))
     };
     let mut trace_printed = 0;
+    let mut sound = Vec::new();
     let t0 = std::time::Instant::now();
     for f in 0..a.frames {
         psp.kernel.buttons = script.buttons(f)?;
@@ -126,6 +130,10 @@ fn run(a: &Args) -> anyhow::Result<bool> {
             psp.kernel.ge.trace = Some(Vec::new());
         }
         psp.run_frame();
+        if a.wav.is_some() {
+            let now = psp.kernel.now;
+            sound.extend(psp.kernel.audio.drain(now));
+        }
         if let Some(t) = psp.kernel.ge.trace.take() {
             for l in t {
                 println!("ge {l}");
@@ -169,6 +177,9 @@ fn run(a: &Args) -> anyhow::Result<bool> {
     }
     if let Some(p) = &a.png {
         kumquat_test::write_png(&psp, p)?;
+    }
+    if let Some(p) = &a.wav {
+        kumquat_test::write_wav(&sound, p)?;
     }
     println!("frames={} hash={:016x}", psp.kernel.vblanks, kumquat_test::frame_hash(&psp));
     for p in &a.peek {

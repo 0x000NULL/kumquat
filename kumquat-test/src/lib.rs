@@ -33,6 +33,26 @@ pub fn tests_dir() -> Option<PathBuf> {
     env_dir("KUMQUAT_TESTS_DIR", true)
 }
 
+/// Writes interleaved stereo s16 at 44.1 kHz (sceAudio's timeline) as a WAV file.
+pub fn write_wav(samples: &[i16], path: &Path) -> anyhow::Result<()> {
+    let data = (samples.len() * 2) as u32;
+    let mut b = Vec::with_capacity(44 + data as usize);
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + data).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    // PCM, 2 channels, 44100 Hz, 176400 bytes a second, 4-byte frames, 16 bits.
+    for v in [16u32, 1 | 2 << 16, 44_100, 176_400, 4 | 16 << 16] {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&data.to_le_bytes());
+    for s in samples {
+        b.extend_from_slice(&s.to_le_bytes());
+    }
+    std::fs::write(path, b)?;
+    Ok(())
+}
+
 /// The commercial image directory (`KUMQUAT_ROMS`). Read only: never write files beside them.
 pub fn roms_dir() -> Option<PathBuf> {
     env_dir("KUMQUAT_ROMS", false)

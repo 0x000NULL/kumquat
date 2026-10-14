@@ -125,14 +125,15 @@ from emulated time). In IoFileMgrForUser: sceIoAssign, stub (every device is mou
 
 The samples are kept on the timeline but not played yet: sound output comes with the frontend.
 
-## sceSasCore (`kernel/audio.rs`)
+## sceSasCore (`kernel/sas.rs`)
 
 | Function | Status |
 |---|---|
-| __sceSasInit, __sceSasCore, __sceSasCoreWithMix | stub: silence of the right length (the mixer is M5) |
-| __sceSasGetEndFlag | stub: every voice has ended |
-| __sceSasGetPauseFlag, GetEnvelopeHeight, GetGrain, GetOutputmode | stub |
-| __sceSasSetVoice, SetVoicePCM, SetPitch, SetVolume, SetADSR, SetADSRmode, SetSL, SetSimpleADSR, SetNoise, SetKeyOn, SetKeyOff, SetPause, SetGrain, SetOutputmode, SetTrianglarWave, SetSteepWave, RevType, RevParam, RevEVOL, RevVON | stub |
+| __sceSasInit, __sceSasCore, __sceSasCoreWithMix | done: per-core (by address) mixer of up to 32 voices, one grain of stereo s16; WithMix adds at the given volumes |
+| __sceSasGetEndFlag, GetPauseFlag, GetEnvelopeHeight, GetGrain, GetOutputmode | done |
+| __sceSasSetVoice, SetVoicePCM, SetPitch, SetVolume, SetADSR, SetADSRmode, SetSL, SetSimpleADSR, SetKeyOn, SetKeyOff, SetPause, SetGrain, SetOutputmode | done (COMPAT "Audio" for the choices) |
+| __sceSasRevVON | basic: the dry switch; the effect send is not mixed |
+| __sceSasSetNoise, SetTrianglarWave, SetSteepWave, RevType, RevParam, RevEVOL | stub: accepted, nothing synthesized |
 
 ## sceRtc (`kernel/rtc.rs`)
 

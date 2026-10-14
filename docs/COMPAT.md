@@ -124,4 +124,20 @@ VFPU (cpu/vfpu.rs), not confirmed on hardware:
   then (on hardware the operation would finish after the callback was set).
 - The memory stick is 1 GB with 512 MB free; its insert callback is told "inserted" when it is
   registered.
-- sceAtrac decodes silence (M5).
+- sceAtrac decodes silence until the ATRAC decoders land (docs/CLEAN-ROOM.md "Codecs").
+
+## Audio
+
+- sceSasCore (`kernel/sas.rs`) mixes VAG ADPCM and PCM voices with pitch (linear interpolation)
+  and ADSR envelopes. Kumquat's choices where its sources stop:
+  - A VAG block's end flag ends the voice unless it has the repeat bit and the voice was set to
+    loop; a looping voice also goes round at the end of its data (to the last loop-start block).
+  - The curve numbers of `__sceSasSetADSRmode`: 0 linear increase, 1 linear decrease, 2 linear
+    with a quarter rate above 3/4 height, 3 exponential decrease, 4 as 2, 5 direct. Before any
+    SetADSR/SetADSRmode a voice attacks at once, holds, and releases at once.
+  - `__sceSasSetSimpleADSR` runs the SPU's envelope slopes (psx-spx) on the 0x40000000 scale.
+  - The effect (reverb) send is not mixed: voices play dry (RevVON's dry switch works). Noise,
+    triangle and steep-wave voices play nothing.
+  - Output mode 1 (multichannel) writes stereo like mode 0. `__sceSasCore` does not block.
+- Lumines: menu music audible (titles.rs `lumines_menu_music_plays`); 0.005% of samples clip in
+  its first minute, at the mixer's s16 clamp.

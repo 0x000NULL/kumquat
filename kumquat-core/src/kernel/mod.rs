@@ -30,6 +30,7 @@ pub mod mutex;
 pub mod nid;
 pub mod pool;
 pub mod rtc;
+pub mod sas;
 pub mod savedata;
 pub mod sync;
 pub mod sysmem;
@@ -108,7 +109,7 @@ static LIBRARIES: &[&Library] = &[
     &umd::UMD,
     &modmgr::MODMGR,
     &audio::AUDIO,
-    &audio::SAS,
+    &sas::SAS,
     &ctrl::CTRL,
 ];
 

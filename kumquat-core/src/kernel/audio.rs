@@ -1,5 +1,5 @@
 //! sceAudio (pspaudio.h): eight PCM channels and the SRC channel, mixed onto one 44.1 kHz stereo
-//! timeline; and a silent sceSasCore until M5.
+//! timeline. The synthesizer, sceSasCore, is sas.rs.
 //!
 //! Timing is what matters before M5: a channel's buffer starts when its previous one ends, and
 //! a blocking output returns when the previous buffer has finished playing (so a game's audio
@@ -47,9 +47,8 @@ pub struct Audio {
     /// The mix: stereo pairs from sample `base` on.
     mix: VecDeque<[i32; 2]>,
     base: u64,
-    /// sceSasCore's grain (samples per __sceSasCore call) and output mode.
-    pub sas_grain: u32,
-    pub sas_mode: u32,
+    /// sceSasCore's cores (sas.rs), by address.
+    pub sas: super::sas::Cores,
 }
 
 /// The timeline sample at `now_ps`.
@@ -349,145 +348,4 @@ fn sceAudioOutput2GetRestSample(c: &mut Ctx) {
     let now = sample_at(c.k.now);
     let v = c.k.audio.src.end.saturating_sub(now) as u32;
     c.ret(v);
-}
-
-/// sceSasCore, silent until M5: voices are accepted and ignored, the mixer writes silence of
-/// the right length, and every voice reads as ended.
-pub static SAS: Library = Library {
-    name: "sceSasCore",
-    funcs: &[
-        func!(__sceSasInit, 5),
-        func!(__sceSasCore, 2),
-        func!(__sceSasCoreWithMix, 4),
-        func!(__sceSasGetEndFlag, 1),
-        func!(__sceSasGetPauseFlag, 1),
-        func!(__sceSasGetEnvelopeHeight, 2),
-        func!(__sceSasGetGrain, 1),
-        func!(__sceSasGetOutputmode, 1),
-        func!(__sceSasSetVoice, 5),
-        func!(__sceSasSetVoicePCM, 5),
-        func!(__sceSasSetPitch, 3),
-        func!(__sceSasSetVolume, 6),
-        func!(__sceSasSetADSR, 7),
-        func!(__sceSasSetADSRmode, 7),
-        func!(__sceSasSetSL, 3),
-        func!(__sceSasSetSimpleADSR, 4),
-        func!(__sceSasSetNoise, 3),
-        func!(__sceSasSetKeyOn, 2),
-        func!(__sceSasSetKeyOff, 2),
-        func!(__sceSasSetPause, 3),
-        func!(__sceSasSetGrain, 2),
-        func!(__sceSasSetOutputmode, 2),
-        func!(__sceSasSetTrianglarWave, 3),
-        func!(__sceSasSetSteepWave, 3),
-        func!(__sceSasRevType, 2),
-        func!(__sceSasRevParam, 3),
-        func!(__sceSasRevEVOL, 3),
-        func!(__sceSasRevVON, 3),
-    ],
-};
-
-fn __sceSasInit(c: &mut Ctx) {
-    c.k.audio.sas_grain = c.arg(1);
-    c.k.audio.sas_mode = c.arg(3);
-    c.ret(0);
-}
-
-fn __sceSasCore(c: &mut Ctx) {
-    let out = c.arg(1);
-    // Stereo 16-bit unless the output mode is 1 (multichannel: still 2 here).
-    let len = c.k.audio.sas_grain as usize * 4;
-    c.mem.fill(out, 0, len);
-    c.ret(0);
-}
-
-/// Mixes into the caller's buffer: silence adds nothing.
-fn __sceSasCoreWithMix(c: &mut Ctx) {
-    c.ret(0);
-}
-
-fn __sceSasGetEndFlag(c: &mut Ctx) {
-    c.ret(0xFFFF_FFFF);
-}
-
-fn __sceSasGetPauseFlag(c: &mut Ctx) {
-    c.ret(0);
-}
-
-fn __sceSasGetEnvelopeHeight(c: &mut Ctx) {
-    c.ret(0);
-}
-
-fn __sceSasGetGrain(c: &mut Ctx) {
-    let v = c.k.audio.sas_grain;
-    c.ret(v);
-}
-
-fn __sceSasGetOutputmode(c: &mut Ctx) {
-    let v = c.k.audio.sas_mode;
-    c.ret(v);
-}
-
-// The voice and reverb setters: accepted and ignored until the SAS mixer (M5).
-fn __sceSasSetVoice(c: &mut Ctx) {
-    c.ret(0);
-}
-fn __sceSasSetVoicePCM(c: &mut Ctx) {
-    c.ret(0);
-}
-fn __sceSasSetPitch(c: &mut Ctx) {
-    c.ret(0);
-}
-fn __sceSasSetVolume(c: &mut Ctx) {
-    c.ret(0);
-}
-fn __sceSasSetADSR(c: &mut Ctx) {
-    c.ret(0);
-}
-fn __sceSasSetADSRmode(c: &mut Ctx) {
-    c.ret(0);
-}
-fn __sceSasSetSL(c: &mut Ctx) {
-    c.ret(0);
-}
-fn __sceSasSetSimpleADSR(c: &mut Ctx) {
-    c.ret(0);
-}
-fn __sceSasSetNoise(c: &mut Ctx) {
-    c.ret(0);
-}
-fn __sceSasSetKeyOn(c: &mut Ctx) {
-    c.ret(0);
-}
-fn __sceSasSetKeyOff(c: &mut Ctx) {
-    c.ret(0);
-}
-fn __sceSasSetPause(c: &mut Ctx) {
-    c.ret(0);
-}
-fn __sceSasSetGrain(c: &mut Ctx) {
-    c.k.audio.sas_grain = c.arg(1);
-    c.ret(0);
-}
-fn __sceSasSetOutputmode(c: &mut Ctx) {
-    c.k.audio.sas_mode = c.arg(1);
-    c.ret(0);
-}
-fn __sceSasSetTrianglarWave(c: &mut Ctx) {
-    c.ret(0);
-}
-fn __sceSasSetSteepWave(c: &mut Ctx) {
-    c.ret(0);
-}
-fn __sceSasRevType(c: &mut Ctx) {
-    c.ret(0);
-}
-fn __sceSasRevParam(c: &mut Ctx) {
-    c.ret(0);
-}
-fn __sceSasRevEVOL(c: &mut Ctx) {
-    c.ret(0);
-}
-fn __sceSasRevVON(c: &mut Ctx) {
-    c.ret(0);
 }
