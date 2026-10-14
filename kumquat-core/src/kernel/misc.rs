@@ -36,8 +36,14 @@ pub static UTILS: Library = Library {
         func!(sceKernelLibcTime, 1),
         func!(sceKernelLibcClock, 0),
         func!(sceKernelLibcGettimeofday, 2),
+        func!(sceKernelSetGPO, 1),
     ],
 };
+
+/// The debug LEDs (general-purpose outputs): nothing to light.
+fn sceKernelSetGPO(c: &mut Ctx) {
+    c.ret(0);
+}
 
 // The caches are not emulated: memory is always coherent, so these only return. (When the
 // cached interpreter lands, the icache calls invalidate its blocks.)

@@ -53,6 +53,16 @@ pub enum Wait {
         workarea: u32,
         count: i32,
     },
+    /// sceKernelLockMutex: until the mutex is handed over with `count`.
+    Mutex {
+        uid: u32,
+        count: i32,
+    },
+    /// sceKernelReceiveMbx: until a message arrives; `*out` then gets its address.
+    Mbx {
+        uid: u32,
+        out: u32,
+    },
     /// sceUmdWaitDriveStat: until the drive state has any of these bits.
     UmdStat(u32),
     /// An audio channel's previous buffer is still playing.
@@ -101,6 +111,8 @@ impl Wait {
             Wait::Delay => 2,
             Wait::Sema { .. } => 3,
             Wait::EventFlag { .. } => 4,
+            Wait::Mbx { .. } => 5,
+            Wait::Mutex { .. } => 12,
             Wait::Vpl { .. } => 6,
             Wait::Fpl { .. } => 7,
             Wait::ThreadEnd(_) => 9,
@@ -315,6 +327,8 @@ pub enum Object {
     EventFlag(super::sync::EventFlag),
     Vpl(super::pool::Vpl),
     Fpl(super::pool::Fpl),
+    Mutex(super::mutex::Mutex),
+    Mbx(super::mutex::Mbx),
 }
 
 #[derive(Clone, Debug)]

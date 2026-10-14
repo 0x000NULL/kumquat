@@ -72,6 +72,7 @@ sceKernelStdin, sceKernelStdout, sceKernelStderr: done.
 |---|---|
 | sceDisplaySetMode, GetMode, SetFrameBuf, GetFrameBuf | basic (hello, Lumines' double buffering) |
 | sceDisplayWaitVblankStart(CB), WaitVblank(CB), GetVcount, IsVblank | basic |
+| sceDisplayGetFramePerSec | done (60/1.001 in $f0) |
 
 Also in sceDisplay: sceDisplayGetCurrentHcount and GetAccumulatedHcount, done (286 lines a frame,
 from emulated time). In IoFileMgrForUser: sceIoAssign, stub (every device is mounted).
@@ -147,6 +148,13 @@ The samples are kept on the timeline but not played yet: sound output comes with
 | sceKernelCreateVpl, DeleteVpl, AllocateVpl(CB), TryAllocateVpl, FreeVpl, CancelVpl, ReferVplStatus | basic (Ridge Racer): the pool from the partition, first fit inside, 8-byte aligned; waiters served on free |
 | sceKernelCreateFpl, DeleteFpl, AllocateFpl(CB), TryAllocateFpl, FreeFpl, CancelFpl, ReferFplStatus | basic: no title uses them yet |
 
+## ThreadManForUser, fourth table (`kernel/mutex.rs`)
+
+| Function | Status |
+|---|---|
+| sceKernelCreateMutex, DeleteMutex, LockMutex(CB), TryLockMutex, UnlockMutex, CancelMutex, ReferMutexStatus | basic (Ratchet & Clank): owner and count kernel-side, attr 0x200 recursive, 0x100 waiters by priority; unlocking to 0 hands it to the first waiter |
+| sceKernelCreateMbx, DeleteMbx, SendMbx, ReceiveMbx(CB), PollMbx, CancelReceiveMbx, ReferMbxStatus | basic (Ratchet & Clank): the queue mirrored into the packets' next words, attr 0x400 by message priority; a send to a waiting receiver goes straight to it |
+
 ## sceMpeg (`kernel/mpeg.rs`)
 
 No decoding: AVC frames are black and Atrac3+ silent until the M5 codec decision. Everything
@@ -209,6 +217,7 @@ encoded rate, loops, and decodes to silence.
 | sceKernelRegisterExitCallback | stub |
 | sceKernelDcache* / Icache* | stub (caches not emulated) |
 | sceKernelLibcTime, LibcClock, LibcGettimeofday | done (fixed epoch) |
+| sceKernelSetGPO | stub (the debug LEDs) |
 | sceUtilityGetSystemParamInt, GetSystemParamString | done |
 | sceUtilityLoadModule, UnloadModule, LoadNetModule, UnloadNetModule, LoadAvModule, UnloadAvModule | stub (the modules are HLE'd) |
 | sceUtilityOskInitStart, GetStatus, Update, ShutdownStart | basic until M6: each field gets its initial text (or "KUMQUAT"), result CHANGED; 10 frames opening, 30 visible, 10 closing |

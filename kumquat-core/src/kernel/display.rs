@@ -92,8 +92,15 @@ pub static DISPLAY: Library = Library {
         func!(sceDisplayGetCurrentHcount, 0),
         func!(sceDisplayGetAccumulatedHcount, 0),
         func!(sceDisplayIsVblank, 0),
+        func!(sceDisplayGetFramePerSec, 0),
     ],
 };
+
+/// The refresh rate, as a float in $f0: the NTSC rate, 60 / 1.001 Hz.
+fn sceDisplayGetFramePerSec(c: &mut Ctx) {
+    c.cpu.fpu.f[0] = (60.0f32 / 1.001).to_bits();
+    c.ret(0);
+}
 
 fn sceDisplaySetMode(c: &mut Ctx) {
     let (mode, w, h) = (c.arg(0), c.arg(1), c.arg(2));

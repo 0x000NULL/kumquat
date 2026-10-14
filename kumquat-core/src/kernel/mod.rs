@@ -26,6 +26,7 @@ pub mod loader;
 pub mod misc;
 pub mod modmgr;
 pub mod mpeg;
+pub mod mutex;
 pub mod nid;
 pub mod pool;
 pub mod rtc;
@@ -87,6 +88,7 @@ static LIBRARIES: &[&Library] = &[
     &thread::THREADMAN,
     &sync::THREADMAN_SYNC,
     &pool::THREADMAN_POOL,
+    &mutex::THREADMAN_MUTEX,
     &mpeg::MPEG,
     &intr::INTR,
     &misc::SUSPEND,
