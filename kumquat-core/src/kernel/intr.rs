@@ -13,6 +13,7 @@ use std::collections::VecDeque;
 pub const VBLANK_INT: u32 = 30;
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct SubIntr {
     pub handler: u32,
     pub arg: u32,
@@ -83,6 +84,7 @@ fn sceKernelDisableSubIntr(c: &mut Ctx) {
 /// state they interrupted (restored when the last one returns). Handlers run on the kernel's
 /// interrupt stack; no thread switch happens until they are done.
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct IntrState {
     pub active: bool,
     pub saved: ThreadCtx,

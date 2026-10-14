@@ -23,6 +23,7 @@ const ATTR_PRIORITY: u32 = 0x100;
 const MSG_PRIORITY: u32 = 0x400;
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Mutex {
     pub name: String,
     pub attr: u32,
@@ -32,6 +33,7 @@ pub struct Mutex {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Mbx {
     pub name: String,
     pub attr: u32,

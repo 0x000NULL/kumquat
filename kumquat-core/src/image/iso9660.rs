@@ -4,6 +4,7 @@
 use super::{SECTOR, SectorSource, le32};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Entry {
     pub name: String,
     pub lba: u32,

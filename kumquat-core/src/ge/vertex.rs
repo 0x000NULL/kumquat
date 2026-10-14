@@ -10,6 +10,7 @@ use crate::mem::Memory;
 
 /// A vertex in clip space (screen space with w = 1 in through mode), ready for clipping.
 #[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct ClipV {
     pub pos: [f32; 4],
     /// Texture coordinates: texels in through mode, else normalised (scaled and offset).
@@ -22,6 +23,7 @@ pub struct ClipV {
 
 /// Where each component sits in a vertex, and its format (0 = absent).
 #[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Layout {
     pub size: u32,
     pub weights: u32,

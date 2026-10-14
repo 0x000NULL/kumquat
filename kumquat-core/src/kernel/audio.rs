@@ -30,6 +30,7 @@ pub const ERROR_INVALID_VOLUME: u32 = 0x8026_000B;
 const MONO: u32 = 0x10;
 
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Channel {
     pub reserved: bool,
     pub samples: u32,
@@ -48,6 +49,7 @@ pub struct Channel {
 /// sample before that position and the one at it (the previous buffer's last sample before
 /// sample 0).
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Resampler {
     /// The next output's input position, in 1/RATE input samples, from the next buffer's start.
     acc: u64,
@@ -80,6 +82,7 @@ impl Resampler {
 }
 
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Audio {
     pub channels: [Channel; 8],
     pub src: Channel,

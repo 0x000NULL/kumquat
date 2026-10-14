@@ -45,6 +45,7 @@ pub mod reg {
 
 /// Why the CPU stopped a fault.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub enum Exc {
     /// A misaligned load or a fetch outside memory.
     AdEL,
@@ -62,6 +63,7 @@ pub enum Exc {
 
 /// A fault: the exception, the instruction's address and the bad address (for AdEL/AdES).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Fault {
     pub exc: Exc,
     pub pc: u32,
@@ -71,6 +73,7 @@ pub struct Fault {
 
 /// Why [`Cpu::run`] returned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub enum Stop {
     /// The instruction budget ran out.
     Budget,
@@ -137,6 +140,7 @@ fn sext16(v: u32) -> u32 {
 }
 
 /// What one instruction asks of the run loop.
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 enum Flow {
     Next,
     Stop(Stop),

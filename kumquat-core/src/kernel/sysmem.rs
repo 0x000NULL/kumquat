@@ -12,6 +12,7 @@ use crate::mem::{USER_BASE, USER_END};
 const UNIT: u32 = 0x100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub enum Place {
     Low,
     High,
@@ -19,6 +20,7 @@ pub enum Place {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Block {
     pub uid: u32,
     pub addr: u32,
@@ -27,6 +29,7 @@ pub struct Block {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Partition {
     pub start: u32,
     pub end: u32,
@@ -97,6 +100,7 @@ impl Partition {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct SysMem {
     pub user: Partition,
     /// The firmware version games are told (sceKernelDevkitVersion).

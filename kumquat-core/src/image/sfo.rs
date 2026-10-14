@@ -5,6 +5,7 @@
 use super::{le16, le32};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub enum Value {
     Str(String),
     Int(u32),
@@ -13,6 +14,7 @@ pub enum Value {
 }
 
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Sfo {
     pub entries: Vec<(String, Value)>,
 }

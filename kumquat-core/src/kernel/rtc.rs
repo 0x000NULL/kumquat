@@ -66,6 +66,7 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 
 /// pspTime: year, month, day, hour, minutes, seconds (u16 each), microseconds (u32).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 struct Time {
     year: u16,
     month: u16,

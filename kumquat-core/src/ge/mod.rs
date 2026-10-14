@@ -155,6 +155,7 @@ pub mod cmd {
 
 /// Why [`Ge::run`] stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub enum Stop {
     /// The PC reached the stall address; more of the list is still to come.
     Stall,
@@ -167,8 +168,10 @@ pub enum Stop {
 }
 
 #[derive(Clone)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Ge {
     /// The last argument of every command.
+    #[cfg_attr(feature = "savestate", serde(with = "crate::state::big"))]
     pub regs: [u32; 256],
     pub world: [f32; 12],
     pub view: [f32; 12],
@@ -188,9 +191,11 @@ pub struct Ge {
     /// CALL return addresses (with the offset they saved).
     stack: Vec<(u32, u32)>,
     /// The loaded CLUT (up to 1 KB), as CLUT_LOAD copied it.
+    #[cfg_attr(feature = "savestate", serde(with = "crate::state::big"))]
     pub clut: [u8; 1024],
     /// The CLUT decoded to RGBA for the format in `clut_rgba_fmt` (u32::MAX: stale), indexed
     /// like the hardware's lookup (up to 0x1FF; 32-bit entries repeat every 256).
+    #[cfg_attr(feature = "savestate", serde(with = "crate::state::big_box"))]
     pub(super) clut_rgba: Box<[[u8; 4]; 512]>,
     clut_rgba_fmt: u32,
     /// The vertex buffer PRIM reuses.
@@ -207,6 +212,7 @@ pub struct Ge {
     /// (4096 measured best on the development PC: Patapon's mid-sized 3D primitives gain, Lumines does not lose).
     pub thread_min: u64,
     /// The worker pool for `threads`, made on first use.
+    #[cfg_attr(feature = "savestate", serde(skip))]
     pool: Option<std::sync::Arc<pool::Pool>>,
     /// Commands lists may still run this frame (`FRAME_COMMANDS` at each frame's start).
     pub budget: u64,
@@ -227,6 +233,16 @@ pub struct Ge {
 }
 
 impl Ge {
+    /// After a state load: the host's drawing setup (threads, their pool, the plain switch)
+    /// comes from the GE that was running.
+    #[cfg(feature = "savestate")]
+    pub fn adopt_host(&mut self, old: &mut Ge) {
+        self.plain = old.plain;
+        self.threads = old.threads;
+        self.thread_min = old.thread_min;
+        self.pool = old.pool.take();
+    }
+
     /// The worker pool for `threads` (made or remade to fit), or `None` for one thread.
     fn pool(&mut self) -> Option<std::sync::Arc<pool::Pool>> {
         if self.threads <= 1 {

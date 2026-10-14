@@ -14,6 +14,7 @@ use crate::mem::{Memory, USER_BASE};
 pub const RESERVED_LOW: u32 = 0x4000;
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Module {
     pub uid: u32,
     pub name: String,

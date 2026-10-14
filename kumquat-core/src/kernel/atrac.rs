@@ -47,6 +47,19 @@ pub enum Codec {
     At3Plus(atrac3plus::Decoder),
 }
 
+impl Atrac {
+    /// A fresh decoder for this context's codec and layout (also after a state load, which
+    /// does not carry decoders: the next frames decode without the last frame's overlap).
+    pub fn new_decoder(&self) -> Box<Codec> {
+        let ch = self.channels as usize;
+        Box::new(if self.codec == AT3 {
+            Codec::At3(atrac3::Decoder::new(ch, self.block_align as usize, self.joint))
+        } else {
+            Codec::At3Plus(atrac3plus::Decoder::new(ch))
+        })
+    }
+}
+
 impl Codec {
     /// One frame into `out` (the file's channels, interleaved); false when it failed (silence).
     fn decode(&mut self, frame: &[u8], out: &mut [i16]) -> bool {
@@ -65,6 +78,7 @@ impl Codec {
 }
 
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Atrac {
     pub codec: u32,
     /// Set once data has been given.
@@ -94,6 +108,7 @@ pub struct Atrac {
     /// ATRAC3's joint-stereo flag.
     pub joint: bool,
     /// The decoder, and the last frame it decoded (stereo) with that frame's index.
+    #[cfg_attr(feature = "savestate", serde(skip))]
     pub dec: Option<Box<Codec>>,
     pub frame: Option<(u32, Vec<i16>)>,
     /// Frames that failed to decode (played as silence).
@@ -270,12 +285,7 @@ fn set_data(c: &mut Ctx, id: usize, buf: u32, read: u32, size: u32) -> Result<()
     a.pos = a.skip;
     a.consumed = a.byte_of(a.pos);
     a.loaded = true;
-    let ch = a.channels as usize;
-    a.dec = Some(Box::new(if a.codec == AT3 {
-        Codec::At3(atrac3::Decoder::new(ch, a.block_align as usize, a.joint))
-    } else {
-        Codec::At3Plus(atrac3plus::Decoder::new(ch))
-    }));
+    a.dec = Some(a.new_decoder());
     c.k.atrac[id] = Some(a);
     Ok(())
 }

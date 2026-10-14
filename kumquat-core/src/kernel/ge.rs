@@ -16,6 +16,7 @@ const STATE_QUEUED: u32 = 1;
 const STATE_STALLING: u32 = 3;
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct GeList {
     pub id: u32,
     pub pc: u32,
@@ -25,6 +26,7 @@ pub struct GeList {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct GeCallback {
     pub signal_func: u32,
     pub signal_arg: u32,
@@ -33,6 +35,7 @@ pub struct GeCallback {
 }
 
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct GeQueue {
     pub lists: Vec<GeList>,
     pub callbacks: Vec<Option<GeCallback>>,

@@ -31,14 +31,80 @@ const O_TRUNC: u32 = 0x0400;
 const O_EXCL: u32 = 0x0800;
 
 pub enum Open {
+    Umd {
+        entry: Entry,
+        pos: u64,
+        path: String,
+    },
+    /// A memory stick file, and whether it was opened for writing.
+    Ms {
+        file: fs::File,
+        path: PathBuf,
+        write: bool,
+    },
+    UmdDir {
+        entries: Vec<Entry>,
+        next: usize,
+    },
+    /// A memory stick directory's entries when it was opened: name, is a directory, size.
+    MsDir {
+        entries: Vec<(String, bool, u64)>,
+        next: usize,
+    },
+}
+
+/// An open file in a save state: a memory stick file is its host path, position and mode,
+/// reopened (never created) when the state loads.
+#[cfg(feature = "savestate")]
+#[derive(serde::Serialize, serde::Deserialize)]
+enum OpenState {
     Umd { entry: Entry, pos: u64, path: String },
-    Ms { file: fs::File, path: PathBuf },
+    Ms { path: PathBuf, pos: u64, write: bool },
     UmdDir { entries: Vec<Entry>, next: usize },
-    MsDir { entries: Vec<(String, fs::Metadata)>, next: usize },
+    MsDir { entries: Vec<(String, bool, u64)>, next: usize },
+}
+
+#[cfg(feature = "savestate")]
+impl serde::Serialize for Open {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let st = match self {
+            Open::Umd { entry, pos, path } => OpenState::Umd { entry: entry.clone(), pos: *pos, path: path.clone() },
+            Open::Ms { file, path, write } => {
+                let pos = (&*file).stream_position().map_err(serde::ser::Error::custom)?;
+                OpenState::Ms { path: path.clone(), pos, write: *write }
+            }
+            Open::UmdDir { entries, next } => OpenState::UmdDir { entries: entries.clone(), next: *next },
+            Open::MsDir { entries, next } => OpenState::MsDir { entries: entries.clone(), next: *next },
+        };
+        st.serialize(s)
+    }
+}
+
+#[cfg(feature = "savestate")]
+impl<'de> serde::Deserialize<'de> for Open {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Open, D::Error> {
+        use serde::de::Error;
+        Ok(match OpenState::deserialize(d)? {
+            OpenState::Umd { entry, pos, path } => Open::Umd { entry, pos, path },
+            OpenState::Ms { path, pos, write } => {
+                let mut file = fs::OpenOptions::new()
+                    .read(true)
+                    .write(write)
+                    .open(&path)
+                    .map_err(|e| D::Error::custom(format!("{}: {e}", path.display())))?;
+                file.seek(std::io::SeekFrom::Start(pos)).map_err(D::Error::custom)?;
+                Open::Ms { file, path, write }
+            }
+            OpenState::UmdDir { entries, next } => Open::UmdDir { entries, next },
+            OpenState::MsDir { entries, next } => Open::MsDir { entries, next },
+        })
+    }
 }
 
 #[derive(Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Io {
+    #[cfg_attr(feature = "savestate", serde(skip))]
     pub umd: Option<Iso>,
     /// The memory stick's root on the host (None: no memory stick inserted).
     pub ms_root: Option<PathBuf>,
@@ -54,6 +120,7 @@ pub struct Io {
 }
 
 /// A path split into its device and the path on it ("/PSP_GAME/SYSDIR").
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 enum Dev {
     Umd(String),
     Ms(String),
@@ -209,7 +276,7 @@ fn sceIoOpen(c: &mut Ctx) {
                     Err(ERRNO_IS_DIRECTORY)
                 } else {
                     match o.open(&hp) {
-                        Ok(file) => Ok(Open::Ms { file, path: hp }),
+                        Ok(file) => Ok(Open::Ms { file, path: hp, write: flags & O_WRONLY != 0 }),
                         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(ERRNO_FILE_ALREADY_EXISTS),
                         Err(_) => Err(ERRNO_FILE_NOT_FOUND),
                     }
@@ -350,9 +417,12 @@ fn sceIoDopen(c: &mut Ctx) {
         },
         Some(Dev::Ms(p)) => match io.ms_path(&p).map(fs::read_dir) {
             Some(Ok(rd)) => {
-                let mut entries: Vec<(String, fs::Metadata)> = rd
+                let mut entries: Vec<(String, bool, u64)> = rd
                     .filter_map(|e| e.ok())
-                    .filter_map(|e| Some((e.file_name().to_string_lossy().into_owned(), e.metadata().ok()?)))
+                    .filter_map(|e| {
+                        let m = e.metadata().ok()?;
+                        Some((e.file_name().to_string_lossy().into_owned(), m.is_dir(), m.len()))
+                    })
                     .collect();
                 entries.sort_by(|a, b| a.0.cmp(&b.0));
                 Ok(Open::MsDir { entries, next: 0 })
@@ -393,9 +463,9 @@ fn sceIoDread(c: &mut Ctx) {
             *next += 1;
             (e.name.clone(), e.dir, e.size as u64, e.lba)
         }),
-        Some(Open::MsDir { entries, next }) => entries.get(*next).map(|(n, m)| {
+        Some(Open::MsDir { entries, next }) => entries.get(*next).map(|(n, dir, size)| {
             *next += 1;
-            (n.clone(), m.is_dir(), m.len(), 0)
+            (n.clone(), *dir, *size, 0)
         }),
         _ => return c.ret(ERRNO_INVALID_FILE_DESCRIPTOR),
     };
@@ -704,7 +774,7 @@ pub fn read_fd_rest(c: &mut Ctx, fd: u32) -> Option<(String, Vec<u8>)> {
             *pos += n as u64;
             Some((path.clone(), v))
         }
-        Open::Ms { file, path } => {
+        Open::Ms { file, path, .. } => {
             let mut v = Vec::new();
             file.read_to_end(&mut v).ok()?;
             Some((path.to_string_lossy().into_owned(), v))

@@ -10,6 +10,7 @@ use crate::func;
 const RING: usize = 64;
 
 #[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Sample {
     pub time: u32,
     pub buttons: u32,
@@ -18,7 +19,9 @@ pub struct Sample {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Ctrl {
+    #[cfg_attr(feature = "savestate", serde(with = "crate::state::big"))]
     pub ring: [Sample; RING],
     /// Samples written so far (the newest is at (count - 1) % RING).
     pub count: u64,

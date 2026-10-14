@@ -14,6 +14,7 @@ const EVF_CLEAR_ALL: u32 = 0x10;
 const EVF_CLEAR: u32 = 0x20;
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct EventFlag {
     pub name: String,
     pub attr: u32,

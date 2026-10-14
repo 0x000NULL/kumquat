@@ -15,7 +15,7 @@ name = "kumquat-test"
 path = "src/main.rs"
 
 [dependencies]
-kumquat-core = { path = "../kumquat-core", features = ["cso", "avc"] }
+kumquat-core = { path = "../kumquat-core", features = ["cso", "avc", "savestate"] }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 xxhash-rust = { version = "0.8", features = ["xxh3"] }

@@ -16,6 +16,7 @@ use crate::func;
 const MODE_ASAP: u32 = 1;
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct MsgPipe {
     pub name: String,
     pub attr: u32,

@@ -14,6 +14,7 @@ pub const WIDTH: usize = 480;
 pub const HEIGHT: usize = 272;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct FrameBuf {
     pub addr: u32,
     pub stride: u32,
@@ -21,6 +22,7 @@ pub struct FrameBuf {
 }
 
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Display {
     pub mode: u32,
     pub width: u32,

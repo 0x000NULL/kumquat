@@ -124,6 +124,7 @@ pub fn libraries() -> &'static [&'static Library] {
 
 /// One import as the loader linked it.
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Import {
     pub lib: String,
     pub nid: u32,
@@ -170,6 +171,7 @@ impl Ctx<'_> {
 
 /// Why the game stopped.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub enum Exit {
     /// sceKernelExitGame (or the last thread ended).
     Game,
@@ -179,6 +181,7 @@ pub enum Exit {
     Kernel(String),
 }
 
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Kernel {
     /// Picoseconds since boot.
     pub now: u64,
@@ -197,8 +200,10 @@ pub struct Kernel {
     /// Also print the TTY to the host's stdout as it comes.
     pub echo_tty: bool,
     /// `--trace-hle`: every call with its arguments and result.
+    #[cfg_attr(feature = "savestate", serde(skip))]
     pub trace: Option<Vec<String>>,
     pub imports: Vec<Import>,
+    #[cfg_attr(feature = "savestate", serde(skip))]
     nid_index: HashMap<u32, (usize, usize)>,
     /// Calls to functions Kumquat lacks: "Library::0xNID" -> count.
     pub missing: BTreeMap<String, u64>,
@@ -252,6 +257,28 @@ impl Default for Kernel {
 }
 
 impl Kernel {
+    /// After a state load into `self`: takes the host's side from `old`, the kernel that was
+    /// running (the UMD image, the memory stick folder, the NID table, tracing, the GE's
+    /// threads), relinks the imports by NID (so a state does not depend on the order of
+    /// Kumquat's tables), and makes the decoders a state does not carry.
+    #[cfg(feature = "savestate")]
+    pub fn adopt_host(&mut self, old: &mut Kernel) {
+        self.io.umd = old.io.umd.take();
+        self.io.ms_root = old.io.ms_root.clone();
+        self.nid_index = std::mem::take(&mut old.nid_index);
+        self.trace = old.trace.take();
+        self.echo_tty = old.echo_tty;
+        self.ge.adopt_host(&mut old.ge);
+        for imp in &mut self.imports {
+            imp.func = self.nid_index.get(&imp.nid).copied();
+        }
+        for a in self.atrac.iter_mut().flatten() {
+            if a.loaded {
+                a.dec = Some(a.new_decoder());
+            }
+        }
+    }
+
     pub fn new() -> Kernel {
         let mut nid_index = HashMap::new();
         for (li, lib) in libraries().iter().enumerate() {

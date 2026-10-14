@@ -18,6 +18,7 @@ use crate::mem::Memory;
 
 /// Per sample along one direction: up to four (control point, weight) pairs and the surface
 /// parameter for generated texture coordinates.
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 struct Axis {
     taps: Vec<([u32; 4], [f32; 4])>,
     param: Vec<f32>,

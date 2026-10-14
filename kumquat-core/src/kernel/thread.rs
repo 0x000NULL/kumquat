@@ -14,6 +14,7 @@ use crate::kernel::sysmem::Place;
 use crate::mem::Memory;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub enum Status {
     Running,
     Ready,
@@ -39,6 +40,7 @@ impl Status {
 
 /// What a waiting thread waits for.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub enum Wait {
     None,
     Delay,
@@ -146,6 +148,7 @@ impl Wait {
 
 /// A thread's saved registers.
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct ThreadCtx {
     pub r: [u32; 32],
     pub hi: u32,
@@ -179,6 +182,7 @@ impl ThreadCtx {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Thread {
     pub uid: u32,
     pub name: String,
@@ -211,12 +215,14 @@ pub struct Thread {
 /// How an HLE call carries on when the guest function it called returns (with that function's
 /// v0). An enum, not a closure, so a thread's state stays plain data.
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub enum Then {
     /// sceMpegRingbufferPut: the ring's read callback returned.
     MpegPut { rb: u32, want: u32, done: u32 },
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct GuestFrame {
     /// The thread inside the HLE call, as it returns to its caller.
     pub ctx: ThreadCtx,
@@ -225,6 +231,7 @@ pub struct GuestFrame {
 
 /// A thread's state while one of its callbacks runs.
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Saved {
     pub ctx: ThreadCtx,
     pub status: Status,
@@ -236,6 +243,7 @@ pub struct Saved {
 }
 
 #[derive(Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Threads {
     pub list: Vec<Thread>,
     pub current: Option<u32>,
@@ -339,6 +347,7 @@ impl Threads {
 
 /// Kernel objects other than threads (and memory blocks, which sysmem keeps).
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub enum Object {
     Sema(Sema),
     LwMutex(LwMutex),
@@ -352,6 +361,7 @@ pub enum Object {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Callback {
     pub name: String,
     pub thread: u32,
@@ -363,6 +373,7 @@ pub struct Callback {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Sema {
     pub name: String,
     pub attr: u32,
@@ -372,6 +383,7 @@ pub struct Sema {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct LwMutex {
     pub name: String,
     pub workarea: u32,

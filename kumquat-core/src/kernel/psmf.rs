@@ -20,6 +20,7 @@ const STREAMS: u32 = 0x82;
 const ENTRY: u32 = 16;
 
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Psmf {
     pub version: u32,
     /// (stream id, sub-stream id, width, height) per stream.
@@ -28,6 +29,7 @@ pub struct Psmf {
 }
 
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Psmfs {
     pub by_addr: BTreeMap<u32, Psmf>,
 }

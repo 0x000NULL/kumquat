@@ -12,6 +12,8 @@ pub mod ge;
 pub mod image;
 pub mod kernel;
 pub mod mem;
+#[cfg(feature = "savestate")]
+pub mod state;
 
 use cpu::{Cpu, Stop};
 use image::iso9660::Iso;
@@ -23,6 +25,7 @@ use mem::Memory;
 
 pub use kernel::display::{HEIGHT, WIDTH};
 
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Psp {
     pub cpu: Cpu,
     pub mem: Memory,
@@ -91,6 +94,44 @@ pub fn umd_executable(iso: &mut Iso) -> Result<(Vec<u8>, String), BootError> {
         Some(e) if e.starts_with(b"~PSP") => Err(BootError::Encrypted { path, header: e[..e.len().min(0x150)].to_vec() }),
         Some(e) if !e.is_empty() => Ok((e, path)),
         _ => Err(BootError::NoExecutable),
+    }
+}
+
+/// A save state: this magic, the format version (little-endian), then the machine (bincode).
+#[cfg(feature = "savestate")]
+pub const STATE_MAGIC: [u8; 4] = *b"KQST";
+/// Bumped whenever the state's layout changes; a state of another version does not load.
+#[cfg(feature = "savestate")]
+pub const STATE_VERSION: u32 = 1;
+
+#[cfg(feature = "savestate")]
+impl Psp {
+    /// The machine's state. The UMD image and the memory stick are not part of it:
+    /// [`Psp::load_state`] keeps the ones in use (the same game; saves on the stick are never
+    /// rolled back). Decoders and the CPU's block cache are rebuilt.
+    pub fn save_state(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(40 << 20);
+        out.extend_from_slice(&STATE_MAGIC);
+        out.extend_from_slice(&STATE_VERSION.to_le_bytes());
+        bincode::serialize_into(&mut out, self).expect("a Psp always serializes");
+        out
+    }
+
+    /// Restores a [`Psp::save_state`] state. On an error the running machine is untouched.
+    pub fn load_state(&mut self, data: &[u8]) -> Result<(), String> {
+        if data.len() < 8 || data[..4] != STATE_MAGIC {
+            return Err("not a Kumquat save state".into());
+        }
+        let version = u32::from_le_bytes(data[4..8].try_into().unwrap());
+        if version != STATE_VERSION {
+            return Err(format!("save state version {version}, this build reads {STATE_VERSION}"));
+        }
+        let mut new: Psp = bincode::deserialize(&data[8..]).map_err(|e| e.to_string())?;
+        new.cpu.set_cached(self.cpu.blocks.is_some());
+        new.kernel.adopt_host(&mut self.kernel);
+        new.mem.touch_all();
+        *self = new;
+        Ok(())
     }
 }
 

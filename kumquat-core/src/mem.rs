@@ -16,12 +16,14 @@ pub const USER_END: u32 = RAM_BASE + RAM_SIZE;
 
 /// An access that hit nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Unmapped(pub u32);
 
 /// Every write to RAM goes through these methods (`ram` is not public): the CPU's block cache
 /// watches the pages that hold code, and [`Memory::watched_writes`] counts the writes that land
 /// on them. Code that must write RAM some other way calls [`Memory::touch_all`].
 #[derive(Clone)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Memory {
     pub(crate) ram: Vec<u8>,
     pub vram: Vec<u8>,
@@ -43,6 +45,7 @@ impl Default for Memory {
 
 /// Where a physical address lands: the region's buffer index and the offset in it.
 #[derive(Clone, Copy)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 enum Region {
     Ram(usize),
     Vram(usize),

@@ -14,6 +14,7 @@ use super::{Ge, cmd};
 use crate::mem::Memory;
 
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Texture {
     pub addr: u32,
     /// Buffer width in texels.

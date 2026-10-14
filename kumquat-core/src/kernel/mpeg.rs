@@ -45,6 +45,7 @@ const VIDEO_ID: u8 = 0xE0;
 const ATRAC_ID: u8 = 0xBD;
 
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Ring {
     pub packets: u32,
     pub data: u32,
@@ -74,6 +75,7 @@ pub struct Ring {
 }
 
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Handle {
     pub ring: u32,
     pub video: bool,
@@ -87,6 +89,7 @@ pub struct Handle {
     /// The last Atrac3+ sound unit sceMpegGetAtracAu handed out (header and frame), its
     /// decoder (made for the unit's channels), and the units that failed to decode.
     pub atrac_au: Vec<u8>,
+    #[cfg_attr(feature = "savestate", serde(skip))]
     pub atrac_dec: Option<atrac3plus::Decoder>,
     pub atrac_errors: u32,
 }
@@ -97,8 +100,10 @@ type Picture = (usize, usize, Vec<u8>, Vec<u8>, Vec<u8>);
 /// The AVC decoder's state for a handle. Cloning (a save state, a test) starts a fresh decoder:
 /// the next IDR picture resynchronises it.
 #[derive(Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Avc {
     #[cfg(feature = "avc")]
+    #[cfg_attr(feature = "savestate", serde(skip))]
     dec: Option<Box<rusty_h264_decoder::Decoder>>,
     /// Decodes that failed (the frame stayed black).
     pub errors: u32,
@@ -160,6 +165,7 @@ fn pack(fmt: u32, [r, g, b]: [u8; 3]) -> u32 {
 }
 
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Mpeg {
     pub rings: BTreeMap<u32, Ring>,
     pub handles: BTreeMap<u32, Handle>,

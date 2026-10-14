@@ -37,6 +37,7 @@ const NEG: [i32; 5] = [0, 0, -52, -55, -60];
 
 /// An envelope curve (the numbers `__sceSasSetADSRmode` takes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub enum Curve {
     #[default]
     LinearIncrease,
@@ -67,6 +68,7 @@ impl Curve {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub enum Phase {
     Attack,
     Decay,
@@ -79,12 +81,14 @@ pub enum Phase {
 
 /// One phase's rate (SAS units per sample, scaled by 2^FRAC) and curve.
 #[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Rate {
     pub rate: i64,
     pub curve: Curve,
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Envelope {
     /// Attack, decay, sustain, release.
     pub rates: [Rate; 4],
@@ -185,6 +189,7 @@ impl Envelope {
 
 /// What a voice plays.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub enum Source {
     #[default]
     None,
@@ -195,6 +200,7 @@ pub enum Source {
 }
 
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Voice {
     pub source: Source,
     pub pitch: u32,
@@ -389,7 +395,9 @@ fn mul(a: i32, b: i32) -> i32 {
 
 /// A resampler's history: the filter over the 39 newest inputs (Fig's `Fir`).
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 struct Fir {
+    #[cfg_attr(feature = "savestate", serde(with = "crate::state::big"))]
     ring: [i16; 64],
     pos: usize,
 }
@@ -420,6 +428,7 @@ impl Fir {
 /// The effect: the SPU's reverberator (psx-spx "SPU Reverb Formula", from Fig's SPU) on a buffer
 /// of its own, at 22.05 kHz between its resamplers, running one of [`PRESETS`].
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Reverb {
     regs: [u16; 32],
     buf: Vec<i16>,
@@ -513,6 +522,7 @@ impl Reverb {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Core {
     pub grain: u32,
     pub mode: u32,

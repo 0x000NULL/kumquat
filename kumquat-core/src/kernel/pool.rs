@@ -15,6 +15,7 @@ const ATTR_HIGHMEM: u32 = 0x4000;
 const ATTR_PRIORITY: u32 = 0x100;
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Vpl {
     pub name: String,
     pub attr: u32,
@@ -49,6 +50,7 @@ impl Vpl {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Fpl {
     pub name: String,
     pub attr: u32,

@@ -15,6 +15,7 @@ const PT_PRXRELOC_B: u32 = 0x7000_00A1;
 const SHT_PRXRELOC: u32 = 0x7000_00A0;
 
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Phdr {
     pub ty: u32,
     pub offset: u32,
@@ -25,6 +26,7 @@ pub struct Phdr {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Shdr {
     pub name: String,
     pub ty: u32,
@@ -57,6 +59,7 @@ impl std::fmt::Display for ElfError {
     }
 }
 
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Elf<'a> {
     pub data: &'a [u8],
     pub ty: u16,
@@ -67,6 +70,7 @@ pub struct Elf<'a> {
 
 /// The module info block (psdevwiki "PRX": SceModuleInfo, 52 bytes).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct ModuleInfo {
     pub attr: u16,
     pub version: u16,
@@ -80,6 +84,7 @@ pub struct ModuleInfo {
 
 /// An executable after loading: where it went and what it says about itself.
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "savestate", derive(serde::Serialize, serde::Deserialize))]
 pub struct Loaded {
     /// The address segment 0 was loaded at (0 for a static ELF, which sits at its own vaddrs).
     pub base: u32,
