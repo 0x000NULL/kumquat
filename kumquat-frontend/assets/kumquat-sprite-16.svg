@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges">
+<!-- Kumquat's 16 px pixel mark, drawn from docs/branding/logo/kumquat-mark-small.svg (the -small mark: below 32 px). The leaves and the skin in ink, the halved fruit's cut face in cream, two seeds. Pixel palette (basket-ui tokens::pixel): ink, cream, red (seeds only). -->
+<path fill="#181818" d="M9 0h2v1h-2zM9 1h3v1h-3zM9 2h7v1h-7zM10 3h5v1h-5zM5 4h8v1h-8zM3 5h2v1h-2zM9 5h2v1h-2zM12 5h2v1h-2zM2 6h1v1h-1zM8 6h2v1h-2zM13 6h1v1h-1zM1 7h1v1h-1zM7 7h1v1h-1zM13 7h1v1h-1zM1 8h1v1h-1zM7 8h1v1h-1zM12 8h2v1h-2zM1 9h1v1h-1zM8 9h1v1h-1zM12 9h1v1h-1zM1 10h1v1h-1zM8 10h1v1h-1zM11 10h2v1h-2zM1 11h2v1h-2zM8 11h1v1h-1zM10 11h2v1h-2zM2 12h1v1h-1zM9 12h2v1h-2zM2 13h2v1h-2zM8 13h2v1h-2zM4 14h4v1h-4z"/>
+<path fill="#F0E8D8" d="M5 5h4v1h-4zM11 5h1v1h-1zM3 6h5v1h-5zM10 6h3v1h-3zM2 7h5v1h-5zM8 7h5v1h-5zM2 8h2v1h-2zM5 8h2v1h-2zM8 8h4v1h-4zM2 9h2v1h-2zM5 9h3v1h-3zM9 9h3v1h-3zM2 10h6v1h-6zM9 10h2v1h-2zM3 11h3v1h-3zM7 11h1v1h-1zM9 11h1v1h-1zM3 12h3v1h-3zM7 12h2v1h-2zM4 13h4v1h-4z"/>
+<path fill="#D03828" d="M4 8h1v1h-1zM4 9h1v1h-1zM6 11h1v1h-1zM6 12h1v1h-1z"/>
+</svg>

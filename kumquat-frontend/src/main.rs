@@ -1,75 +1,114 @@
-//! `kumquat`, the desktop player. M0 ships the headless runner (`--headless --frames N --dump
-//! out.png <image>`) and `--bench N [--input script.toml] [--ms dir] <image>` measures speed; the window, library, pads and save slots arrive at M6 on the fruit-basket
-//! crates. The LAUNCHER-CONTRACT flags are accepted now so the launcher's command line parses.
+//! Kumquat: Fruit Basket No. 14, a PlayStation Portable emulator. The desktop player for
+//! kumquat-core: minifb window, cpal audio, gilrs gamepads, and the GUI of the Fruit Basket
+//! emulators (library, the game window with its pause panel, save states, settings) on the
+//! shared `fruit-basket` crates (Fig's frontend, adapted: see `docs/CLEAN-ROOM.md`).
+//!
+//! Layout: `app` (screens and the game session), `ui` (basket-ui: window-resolution rendering),
+//! `window` (minifb, input snapshot, full screen), `input` (the PSP's button mask and the nub),
+//! `glue` (kumquat-core behind the generic traits: the picture, the memory stick, slot files),
+//! `pixels` (BGR555 and the brand marks), `debug_ui` (hotkeys, register dump, screenshots, title
+//! bar), `config` (CLI + constants), `rewind` (the rewind ring).
+//!
+//! `--headless --frames N [--dump out.png] <image>` runs without a window, prints the game's TTY
+//! (and why it stopped, on stderr) and writes the 480x272 picture; exit code 0, or 2 on an
+//! error. `--bench N [--input s.toml] [--ms dir] <image>` measures the core's speed in one line:
+//! `bench <title> frames=N fps=F speed=Sx worst=Wms worst60=Wms p50=.. p90=.. p99=.. p999=..
+//! hash=H` (the percentiles over frames 61..N).
+//!
+//! Default keys: X=CROSS Z=CIRCLE S=TRIANGLE A=SQUARE Q=L W=R RShift=SELECT Enter=START
+//! arrows=D-pad. Esc pause; F5 save state; F7 load state; Tab fast forward; F11 full screen; F2
+//! save states; F4 reset; N frame step (paused); Backspace (held) rewind; F10 dump registers;
+//! F12 screenshot. Gamepad by position: South=CROSS East=CIRCLE North=TRIANGLE West=SQUARE,
+//! bumpers L/R, Start, Select (Back), D-pad; the left stick is the analog nub. Keys and pad
+//! buttons are rebindable in Settings.
+//!
+//! The memory stick is `<data dir>/kumquat/ms0` (one for every game; `%APPDATA%\kumquat\ms0` on
+//! Windows). Nothing is written beside the games but the save states the launcher contract
+//! names there (`<stem>.sN.state`/`.png`).
 
+mod app;
+mod brand;
+mod config;
+mod debug_ui;
+mod glue;
+mod input;
+mod overlay;
+mod pixels;
+mod render_tests;
+mod rewind;
+mod screens;
+mod settings;
+mod window;
+
+// the generic half of the frontend (fruit-basket), under the module names Crabapple uses
+use basket_app::{audio, icon, library, pacing, prefs, slots};
+use basket_ui as ui;
+
+use anyhow::Result;
 use clap::Parser;
-use std::path::PathBuf;
+use config::Cli;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
-#[derive(Parser)]
-#[command(name = "kumquat", about = "Kumquat, a PlayStation Portable emulator")]
-struct Args {
-    /// The game: .iso, .cso or .pbp.
-    image: Option<PathBuf>,
-    /// Run without a window: --frames frames, then --dump the picture.
-    #[arg(long)]
-    headless: bool,
-    #[arg(long, default_value_t = 60)]
-    frames: u32,
-    /// Write the last picture as a PNG (with --headless).
-    #[arg(long)]
-    dump: Option<PathBuf>,
-    /// Measure speed: run N frames unpaced (the picture taken each frame) and print one line.
-    #[arg(long)]
-    bench: Option<u32>,
-    /// An input script (tests/inputs/*.toml) for --bench.
-    #[arg(long)]
-    input: Option<PathBuf>,
-    /// Back ms0: with this host directory for --bench (an empty scratch directory: games may
-    /// write into it).
-    #[arg(long)]
-    ms: Option<PathBuf>,
-    /// LAUNCHER-CONTRACT: load this save slot on start.
-    #[arg(long)]
-    slot: Option<u32>,
-    /// LAUNCHER-CONTRACT: do not resume from slot 9.
-    #[arg(long)]
-    no_resume: bool,
-    /// LAUNCHER-CONTRACT: start fullscreen.
-    #[arg(long)]
-    fullscreen: bool,
-    /// LAUNCHER-CONTRACT: quit the app when the game is closed.
-    #[arg(long)]
-    exit_on_quit: bool,
+/// macOS: ask the scheduler for the performance cores. The emulation runs on this thread, and
+/// at the default QoS it can be parked on an efficiency core or preempted for tens of
+/// milliseconds. The iOS app's emulation thread does the same.
+#[cfg(target_os = "macos")]
+fn performance_cores() {
+    unsafe extern "C" {
+        fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
+    }
+    const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
+    // SAFETY: plain FFI call on the current thread with constant arguments.
+    let r = unsafe { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) };
+    if r != 0 {
+        eprintln!("warning: could not raise the thread's QoS ({r})");
+    }
 }
 
 fn main() -> ExitCode {
-    let a = Args::parse();
-    let Some(image) = a.image else {
-        eprintln!("kumquat: the library window arrives at M6; give an image with --headless");
+    #[cfg(target_os = "macos")]
+    performance_cores();
+    let cli = Cli::parse();
+    if let Some(frames) = cli.bench {
+        let Some(image) = &cli.rom else {
+            eprintln!("kumquat: --bench needs an image");
+            return ExitCode::from(2);
+        };
+        return report(bench(image, frames, cli.input.as_deref(), cli.ms.clone()));
+    }
+    if cli.headless {
+        return headless(&cli);
+    }
+    report(run(&cli))
+}
+
+fn report(r: Result<()>) -> ExitCode {
+    match r {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("kumquat: {e:#}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// `--headless`: run the image for `--frames` (stopping early if it exits), dump the picture,
+/// print the TTY and, on stderr, why it stopped.
+fn headless(cli: &Cli) -> ExitCode {
+    let Some(image) = &cli.rom else {
+        eprintln!("kumquat: --headless needs an image");
         return ExitCode::from(2);
     };
-    if let Some(frames) = a.bench {
-        return match bench(&image, frames, a.input.as_deref(), a.ms) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("kumquat: {e:#}");
-                ExitCode::from(2)
-            }
-        };
-    }
-    if !a.headless {
-        eprintln!("kumquat: the game window arrives at M6; use --headless");
-        return ExitCode::from(2);
-    }
-    let psp = match kumquat_test::run(&image, a.frames) {
+    let psp = match kumquat_test::run(image, cli.frames) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("kumquat: {e:#}");
             return ExitCode::from(2);
         }
     };
-    if let Some(p) = &a.dump
+    if let Some(p) = &cli.dump
         && let Err(e) = kumquat_test::write_png(&psp, p)
     {
         eprintln!("kumquat: {}: {e:#}", p.display());
@@ -85,7 +124,7 @@ fn main() -> ExitCode {
 /// `--bench N`: N frames unpaced, the picture taken every frame, then one line: title, frames,
 /// frames per second, speed against 60 Hz, the worst frame time (overall and after frame 60), the
 /// 50th, 90th, 99th and 99.9th percentile frame times after frame 60, and the frame hash.
-fn bench(image: &std::path::Path, frames: u32, input: Option<&std::path::Path>, ms: Option<PathBuf>) -> anyhow::Result<()> {
+fn bench(image: &Path, frames: u32, input: Option<&Path>, ms: Option<PathBuf>) -> Result<()> {
     let script = match input {
         Some(p) => kumquat_test::InputScript::load(p)?,
         None => kumquat_test::InputScript::default(),
@@ -105,14 +144,14 @@ fn bench(image: &std::path::Path, frames: u32, input: Option<&std::path::Path>, 
         Some((a.parse().ok()?, b.parse().ok()?))
     });
     let (mut mips_i, mut mips_t) = (0u64, 0f64);
-    let t0 = std::time::Instant::now();
+    let t0 = Instant::now();
     let mut last = t0;
     for f in 1..=frames {
         psp.kernel.buttons = script.buttons(f - 1)?;
         let (i0, px0, pr0) = (psp.cpu.retired, psp.kernel.ge.pixels, psp.kernel.ge.prims);
         psp.run_frame();
         std::hint::black_box(psp.picture());
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         let dt = (now - last).as_secs_f64();
         worst = worst.max(dt);
         if mips.is_some_and(|(a, b)| (a..=b).contains(&f)) {
@@ -162,5 +201,49 @@ fn bench(image: &std::path::Path, frames: u32, input: Option<&std::path::Path>, 
         pct(0.999),
         kumquat_test::frame_hash(&psp)
     );
+    Ok(())
+}
+
+/// The windowed player.
+fn run(cli: &Cli) -> Result<()> {
+    let mut app = app::App::new(cli)?;
+    let (w, h) = app.initial_window_size();
+    let title = match &app.session {
+        Some(s) => s.title(),
+        None => config::APP_NAME.to_string(),
+    };
+    if app.session.is_none() {
+        println!("library: {} folder(s)", app.library.folders().len());
+    }
+    let mut video = if cli.fullscreen { window::Video::new_fullscreen(&title, w, h)? } else { window::Video::new(&title, w, h)? };
+    video.set_brand_icon(app::App::cache_dir().as_deref());
+    let (vw, vh) = video.size();
+    println!("window: {vw}x{vh}{}", if cli.fullscreen { " (fullscreen)" } else { "" });
+    let mut pads = basket_app::pads::Gamepads::new(app.settings.ports());
+
+    while video.is_open() && !app.quit {
+        let polls = pads.poll_ports(&[&app.padmap]);
+        app.pad_axes = pads.axes(0);
+        let input = video.gather_input(&app.keymap, &polls, Instant::now());
+        app.update(&input, &video)?;
+        if app.quit {
+            break;
+        }
+        if app.fullscreen_request {
+            app.fullscreen_request = false;
+            let on = !video.is_fullscreen();
+            if let Err(e) = video.set_fullscreen(on) {
+                eprintln!("full screen: {e:#}");
+            }
+        }
+        if app.settings_dirty {
+            app.apply_settings();
+            pads.set_ports(app.settings.ports());
+        }
+        app.render(&mut video)?;
+        app.pace();
+    }
+    let size = video.windowed_size();
+    app.shutdown(size);
     Ok(())
 }

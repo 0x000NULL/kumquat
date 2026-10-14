@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="504" height="264" viewBox="0 0 504 264" fill="none" stroke="#1A1A1A" stroke-width="1.5">
+  <!-- Settings > Controls: the PlayStation Portable, drawn like a manual (no logos, no
+       marks; Fig's controller-controls.svg redrawn for the handheld). Leader lines end at x=126
+       (left callouts, right-aligned keycaps end there) and x=378 (right callouts start there).
+       Callout rows, top y of each 22px keycap row: left L 20, D-pad 124 (label) / 146 (keys);
+       right R 20, TRIANGLE 56, CIRCLE 92, CROSS 128, SQUARE 164, START 200, SELECT 236. Red
+       dots mark the button each leader points at. The analog nub has no callout: it is the
+       gamepad's left stick. -->
+  <rect x="146" y="62" width="60" height="10" rx="4" fill="#E7E0CF"/>
+  <rect x="298" y="62" width="60" height="10" rx="4" fill="#E7E0CF"/>
+  <rect x="132" y="68" width="240" height="112" rx="44" fill="#F4EFE3"/>
+  <rect x="186" y="80" width="132" height="75" rx="3" fill="#E7E0CF"/>
+  <path d="M153 102h10v9h9v10h-9v9h-10v-9h-9v-10h9z" fill="#E7E0CF"/>
+  <circle cx="160" cy="154" r="7" fill="#E7E0CF"/><circle cx="160" cy="154" r="3.5" stroke-width="1.2"/>
+  <circle cx="346" cy="103" r="6.5"/><path d="M346 99.5L349.5 105.5L342.5 105.5Z" stroke-width="1.2"/>
+  <circle cx="359" cy="116" r="6.5"/><circle cx="359" cy="116" r="3" stroke-width="1.2"/>
+  <circle cx="346" cy="129" r="6.5"/><path d="M343.3 126.3L348.7 131.7M348.7 126.3L343.3 131.7" stroke-width="1.2"/>
+  <circle cx="333" cy="116" r="6.5"/><rect x="330.3" y="113.3" width="5.4" height="5.4" stroke-width="1.2"/>
+  <rect x="268" y="163" width="14" height="6" rx="3"/>
+  <rect x="290" y="163" width="14" height="6" rx="3"/>
+  <g stroke-width="1">
+    <path d="M176 66 L126 31"/><path d="M158 112 L126 157"/>
+    <path d="M328 66 L378 31"/><path d="M351 99 L378 67"/><path d="M365 116 L378 103"/>
+    <path d="M351 133 L378 139"/><path d="M333 124 L378 175"/>
+    <path d="M297 166 L378 211"/><path d="M275 166 L378 247"/>
+  </g>
+  <g fill="#C8322A" stroke="none">
+    <circle cx="176" cy="66" r="2.6"/><circle cx="158" cy="112" r="2.6"/>
+    <circle cx="328" cy="66" r="2.6"/><circle cx="351" cy="99" r="2.6"/><circle cx="365" cy="116" r="2.6"/>
+    <circle cx="351" cy="133" r="2.6"/><circle cx="333" cy="124" r="2.6"/>
+    <circle cx="297" cy="166" r="2.6"/><circle cx="275" cy="166" r="2.6"/>
+  </g>
+</svg>
