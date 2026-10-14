@@ -152,6 +152,26 @@ pub fn nub(axes: [i16; 4]) -> (u8, u8) {
     (axis_byte(axes[0]), axis_byte(axes[1]))
 }
 
+/// The nub's keys (fixed, not rebindable): I up, J left, K down, L right, each a full push.
+/// None is a button key or a hotkey.
+pub const NUB_KEYS: [(Key, usize, i16); 4] = [(Key::I, 1, -32768), (Key::J, 0, -32768), (Key::K, 1, 32767), (Key::L, 0, 32767)];
+
+/// The nub's axes (left X, left Y, Y positive down) from the keys held and the left stick: on
+/// an axis where a nub key is held the keys win (opposite keys cancel to the centre), elsewhere
+/// the stick's value stays.
+pub fn nub_axes(down: &[Key], axes: [i16; 4]) -> [i16; 4] {
+    let mut out = axes;
+    for axis in 0..2 {
+        let held: Vec<i16> = NUB_KEYS.iter().filter(|(k, a, _)| *a == axis && down.contains(k)).map(|(_, _, v)| *v).collect();
+        match held.as_slice() {
+            [] => {}
+            [v] => out[axis] = *v,
+            _ => out[axis] = 0,
+        }
+    }
+    out
+}
+
 /// Drop simultaneous opposite directions (possible when keyboard and pad disagree); the
 /// console cannot report them and some games misbehave.
 pub fn sanitize(mask: u16) -> u16 {
@@ -252,6 +272,21 @@ mod tests {
         assert_eq!(nub([0; 4]), (128, 128), "centred");
         assert_eq!(nub([-32768, 32767, 0, 0]), (0, 255), "full left, full down");
         assert_eq!(nub([32767, -32768, 0, 0]), (255, 0), "full right, full up");
+    }
+
+    #[test]
+    fn nub_keys() {
+        let stick = [1000, -2000, 5, 6];
+        assert_eq!(nub_axes(&[], stick), stick, "no key: the stick");
+        assert_eq!(nub(nub_axes(&[Key::J], stick)), (0, axis_byte(-2000)), "J: full left, Y stays the stick's");
+        assert_eq!(nub(nub_axes(&[Key::I, Key::L], [0; 4])), (255, 0), "up and right");
+        assert_eq!(nub(nub_axes(&[Key::K], [0; 4])), (128, 255), "down");
+        assert_eq!(nub_axes(&[Key::J, Key::L], stick)[0], 0, "opposites cancel");
+        let m = default_keymap();
+        for (k, _, _) in NUB_KEYS {
+            assert!(!m.keys.contains(&k), "{k:?} is a button key");
+            assert!(!crate::debug_ui::HOTKEYS.iter().any(|(h, _)| *h == k), "{k:?} is a hotkey");
+        }
     }
 
     #[test]

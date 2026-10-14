@@ -1054,7 +1054,10 @@ impl App {
         s.set_paused(!playing);
         let axes = if playing { self.pad_axes } else { [0; 4] };
         s.set_buttons(if playing { crate::input::game_mask(input.game_mask, axes) } else { 0 });
-        s.console.set_nub(crate::input::nub(axes));
+        // The keyboard's nub keys join the stick for the nub only: the D-pad fold above is the
+        // stick's alone, so an arrow key held with a nub key stays pressed.
+        let nub_axes = if playing { crate::input::nub_axes(&input.down, axes) } else { axes };
+        s.console.set_nub(crate::input::nub(nub_axes));
         if rewinding {
             s.rewind_step();
         } else if !s.paused || self.step {
@@ -1488,6 +1491,13 @@ mod tests {
         app.update_game(&held, false, false).unwrap();
         let k = &app.session.as_ref().unwrap().console.psp.kernel;
         assert_eq!((k.buttons, k.analog), (0, (128, 128)), "paused: released and centred");
+        // The keyboard's nub keys, while playing.
+        app.handle_outcome(Outcome::Resume, Instant::now());
+        app.pad_axes = [0; 4];
+        let keys = UiInput { game_mask: crate::input::LEFT, down: vec![minifb::Key::I, minifb::Key::L], ..UiInput::default() };
+        app.update_game(&keys, false, false).unwrap();
+        let k = &app.session.as_ref().unwrap().console.psp.kernel;
+        assert_eq!((k.buttons, k.analog), (crate::input::LEFT as u32, (255, 0)), "I + L: up-right; the arrow stays");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -37,7 +37,7 @@ panel close the program instead of opening the library.
 | Cross / Circle / Triangle / Square | X / Z / S / A | South / East / North / West |
 | L / R | Q / W | bumpers |
 | Select / Start | Right Shift / Enter | Select / Start |
-| Analog nub | | left stick |
+| Analog nub | I / J / K / L (up / left / down / right, full push) | left stick |
 
 Esc pause, Tab fast-forward, Backspace (held) rewind when it is on, N frame step (paused), F5 save
 state, F7 load state, F2 the states screen, F4 reset, F11 full screen, F12 screenshot.
