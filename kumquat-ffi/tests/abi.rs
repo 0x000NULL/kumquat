@@ -447,3 +447,28 @@ fn a_live_stick_changed_from_outside() {
     assert!(!parent.join("A.BIN").exists() && !parent.join("PSP").exists());
     unsafe { fb_kumquat_destroy(c) };
 }
+
+/// The own stick program (tests/roms/stick) through the ABI: a game's files and a save through
+/// sceUtilitySavedata on the folder the app set, and the write count it makes.
+#[test]
+fn a_game_saves_to_the_stick_through_the_abi() {
+    let s = Stick::new("game");
+    let (c, st) = create(&own("stick.pbp"));
+    assert_eq!(st, FbStatus::Ok);
+    assert_eq!(unsafe { fb_kumquat_set_memstick(c, s.c().as_ptr()) }, FbStatus::Ok);
+    for _ in 0..120 {
+        run(c, 1);
+        if machine(unsafe { &*c }).exit().is_some() {
+            break;
+        }
+    }
+    let tty = machine(unsafe { &*c }).tty();
+    let line = tty.lines().find(|l| l.starts_with("stick: ")).unwrap_or_else(|| panic!("no summary\n{tty}"));
+    let (n, m) = line["stick: ".len()..].trim_end_matches(" passed").split_once('/').unwrap();
+    assert!(n == m && !tty.contains("FAIL"), "{tty}");
+    // mkdir, create, write, remove, rmdir; the save's directory, DATA.BIN and PARAM.SFO.
+    assert_eq!(unsafe { fb_kumquat_memstick_writes(c) }, 8);
+    assert!(s.0.join("PSP/SAVEDATA/KQST00001SLOT0/PARAM.SFO").is_file());
+    assert!(!s.0.join("KQTEST").exists());
+    unsafe { fb_kumquat_destroy(c) };
+}

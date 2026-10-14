@@ -13,6 +13,8 @@ be95dc6853ba14a1f5a002ee3a9e148195b16b81  hello/Makefile
 4ea41b66c1162593c25edf1a1e691986394d29ea  hello/main.c
 a8c5dd57fbc918a8b46564c2b14ffef5b9887f76  kernel/Makefile
 afa7c0ecd0732be6c630aac4bc7df363718de471  kernel/main.c
+9588e78dca98823b215b33f85244ea844576698a  stick/Makefile
+17698f9e06978bcd8382f60f22d90b74a193ee66  stick/main.c
 3655755340abe367ad53b7fa90752a0f883296e1  vfpu/Makefile
 663723956f128743f586f223eec95c2cbbe8c8b3  vfpu/main.c
 26aaf9726ebe801cb1f81a065ee4bd7b32e9a5e7  bin/bench.pbp
@@ -21,4 +23,5 @@ afa7c0ecd0732be6c630aac4bc7df363718de471  kernel/main.c
 e7d3d7ca4c38ca2d2e503ef08514c471623fa449  bin/gu.pbp
 c5cc5b14def84e834b82aa4d7b7c3300b7dbc42e  bin/hello.pbp
 00fb0060e23902b207962cc1bbace820c30d21dd  bin/kernel.pbp
+52e04666aac0a06852d8e049f898dbb65c05af60  bin/stick.pbp
 066986016f55a2528bcccfe333cae6ee329ca3c7  bin/vfpu.pbp

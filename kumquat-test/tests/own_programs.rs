@@ -30,6 +30,29 @@ fn fpu() {
     check("fpu", 10);
 }
 
+/// The memory stick as a game uses it (CORE-ABI v1.6's rules): files by another case, the PSP's
+/// own error numbers, the free-space cap, a save through sceUtilitySavedata. On a fresh folder,
+/// on whatever file system the host has (CI's Linux leg is case-sensitive).
+#[test]
+fn stick() {
+    let ms = std::env::temp_dir().join(format!("kumquat-own-stick-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&ms);
+    std::fs::create_dir_all(&ms).unwrap();
+    let mut psp = kumquat_test::open(&kumquat_test::own_roms().join("stick.pbp")).unwrap();
+    psp.kernel.io.ms_root = Some(ms.clone());
+    for _ in 0..120 {
+        if psp.exit().is_some() {
+            break;
+        }
+        psp.run_frame();
+    }
+    let s = kumquat_test::summary(psp.tty()).unwrap_or_else(|| panic!("stick: no summary line\n{}", psp.tty()));
+    assert!(s.all_passed(), "stick: {}/{}\n{}", s.passed, s.total, psp.tty());
+    assert!(psp.kernel.missing.is_empty(), "stick: called functions Kumquat lacks: {:?}", psp.kernel.missing);
+    assert!(ms.join("PSP/SAVEDATA/KQST00001SLOT0/DATA.BIN").is_file());
+    let _ = std::fs::remove_dir_all(&ms);
+}
+
 /// The M0 exit: hello.pbp's first TTY line arrives through an HLE sceIoWrite on stdout.
 #[test]
 fn hello_prints_through_sceiowrite() {
