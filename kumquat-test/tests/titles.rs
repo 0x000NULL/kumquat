@@ -50,3 +50,25 @@ fn lumines_menu_music_plays() {
     assert!(rms > 1000.0, "menus nearly silent: rms {rms:.0} over {} samples", sound.len());
     assert!(clipped * 1000 < sound.len(), "{clipped} of {} samples clipped", sound.len());
 }
+
+/// M5: Ridge Racer's intro movie decodes (AVC, feature `avc`): with tests/inputs/ridgeracer.toml
+/// the "NAMCO presents" card is on screen at frame 1600, and no access unit failed to decode.
+#[test]
+fn ridge_racer_intro_movie_decodes() {
+    let Some(dir) = kumquat_test::roms_dir() else { return };
+    let path = dir.join("Ridge Racer (USA) (En,Fr,De,Es,It).chd");
+    assert!(path.exists(), "KUMQUAT_ROMS is set but {} is missing", path.display());
+    let script =
+        kumquat_test::InputScript::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/inputs/ridgeracer.toml")).unwrap();
+    let mut psp = kumquat_test::open(&path).unwrap();
+    for f in 1..=1600 {
+        psp.kernel.buttons = script.buttons(f - 1).unwrap();
+        psp.run_frame();
+    }
+    let decoders: Vec<_> = psp.kernel.mpeg.handles.values().map(|h| h.avc.errors).collect();
+    assert!(!decoders.is_empty(), "no movie open at frame 1600");
+    assert!(decoders.iter().all(|&e| e == 0), "decode errors: {decoders:?}");
+    let pic = psp.picture();
+    let lit = pic.as_chunks::<4>().0.iter().filter(|p| p[0] as u32 + p[1] as u32 + p[2] as u32 > 96).count();
+    assert!(lit * 100 > pic.len() / 4 * 5, "frame 1600 is nearly black: {lit} pixels lit");
+}

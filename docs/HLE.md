@@ -169,7 +169,9 @@ around the decoders runs, so a movie plays for its real length (or until skipped
 | sceMpegRegistStream, UnRegistStream, FlushAllStream, FlushStream, MallocAvcEsBuf, FreeAvcEsBuf, QueryAtracEsSize, InitAu | basic |
 | sceMpegGetAvcAu | basic: access units split at H.264 access unit delimiters in the PES payload; PTS from the PES or +3003 |
 | sceMpegGetAtracAu | basic: 2048-sample AUs on a clock from the first Atrac PTS |
-| sceMpegAvcDecode, AvcDecodeMode, AvcDecodeStop, AvcDecodeFlush, AtracDecode | stub: black frames, silence |
+| sceMpegAvcDecode | done with the feature `avc` (rusty_h264-decoder): the last AU decoded and converted to the handle's pixel format and stride; black without the feature or on a decode error |
+| sceMpegAvcDecodeMode, AvcDecodeStop, AvcDecodeFlush | done |
+| sceMpegAtracDecode | stub: silence (ATRAC3plus decoder pending, docs/spec) |
 | sceMpegChangeGetAuMode, ChangeGetAvcAuMode | stub |
 
 ## sceAtrac3plus (`kernel/atrac.rs`)

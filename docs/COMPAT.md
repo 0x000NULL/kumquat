@@ -126,6 +126,15 @@ VFPU (cpu/vfpu.rs), not confirmed on hardware:
   registered.
 - sceAtrac decodes silence until the ATRAC decoders land (docs/CLEAN-ROOM.md "Codecs").
 
+## Movies (sceMpeg)
+
+- AVC decodes through rusty_h264-decoder (feature `avc`); every PSMF movie on the Ridge Racer and
+  Ratchet & Clank discs is H.264 Main profile, level 2.1, CABAC, and none uses B-frames (decode
+  order is display order; checked by POC over Ridge Racer's intro and Ratchet's 640 pictures, no
+  decode errors). Pictures convert as BT.601 limited range; the alpha of the output is opaque.
+  A failed decode leaves a black frame and counts in the handle's `avc.errors`.
+- Movie audio (Atrac3+) is silent until its decoder lands.
+
 ## Audio
 
 - sceSasCore (`kernel/sas.rs`) mixes VAG ADPCM and PCM voices with pitch (linear interpolation)

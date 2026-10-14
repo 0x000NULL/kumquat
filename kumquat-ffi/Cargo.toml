@@ -11,4 +11,4 @@ description = "Kumquat's C ABI for the Fruit Basket iOS and Android apps (CORE-A
 crate-type = ["rlib"]
 
 [dependencies]
-kumquat-core = { path = "../kumquat-core", features = ["cso"] }
+kumquat-core = { path = "../kumquat-core", features = ["cso", "avc"] }

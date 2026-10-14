@@ -1,6 +1,6 @@
-//! sceMpeg (pspmpeg.h): the PSMF movie player's library, without decoding. AVC is black and
-//! Atrac3+ silent until the M5 codec decision; everything around the decoders is
-//! real, so a game plays its movie for its true length and moves on:
+//! sceMpeg (pspmpeg.h): the PSMF movie player's library. AVC decodes through rusty_h264-decoder
+//! with the cargo feature `avc` (black frames without it, or when a decode fails); Atrac3+ is
+//! silent until its clean-room decoder lands (docs/CLEAN-ROOM.md "Codecs"). Around the decoders:
 //!
 //! - the ring buffer fills through the game's own read callback (sceMpegRingbufferPut runs it
 //!   with thread::call_guest), 2048-byte packets, each an MPEG-2 program-stream pack;
@@ -8,7 +8,8 @@
 //!   splits into access units at H.264 access unit delimiters (ITU-T H.264 Annex B, NAL type 9;
 //!   parsed, never decoded), Atrac (private stream 0xBD) into 2048-sample AUs on a clock that
 //!   starts at its first PTS;
-//! - decoding writes a black frame (or silence) and succeeds.
+//! - AVC decoding converts the decoder's 4:2:0 picture (ITU-R BT.601, limited range) into the
+//!   game's pixel format; Atrac3+ decoding writes silence. Both succeed.
 //!
 //! Sizes Kumquat reports for its own work areas (MEM_SIZE, the ES sizes) are its own choice:
 //! the game only allocates them. Error numbers are from uofw's `include/video/lib_mpeg.h`
@@ -64,6 +65,77 @@ pub struct Handle {
     pub video: bool,
     pub atrac: bool,
     pub pixel_format: u32,
+    /// The last AVC access unit sceMpegGetAvcAu handed out (Annex B bytes), for the decoder.
+    pub au: Vec<u8>,
+    pub avc: Avc,
+}
+
+/// A decoded 4:2:0 picture: width, height, Y, U, V.
+type Picture = (usize, usize, Vec<u8>, Vec<u8>, Vec<u8>);
+
+/// The AVC decoder's state for a handle. Cloning (a save state, a test) starts a fresh decoder:
+/// the next IDR picture resynchronises it.
+#[derive(Default)]
+pub struct Avc {
+    #[cfg(feature = "avc")]
+    dec: Option<Box<rusty_h264_decoder::Decoder>>,
+    /// Decodes that failed (the frame stayed black).
+    pub errors: u32,
+}
+
+impl Clone for Avc {
+    fn clone(&self) -> Avc {
+        Avc {
+            #[cfg(feature = "avc")]
+            dec: None,
+            errors: self.errors,
+        }
+    }
+}
+
+impl std::fmt::Debug for Avc {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Avc").field("errors", &self.errors).finish_non_exhaustive()
+    }
+}
+
+impl Avc {
+    /// Decodes one access unit: the picture it completes, if any (4:2:0: width, height, Y, U, V).
+    #[cfg(feature = "avc")]
+    fn decode(&mut self, au: &[u8]) -> Option<Picture> {
+        let dec = self.dec.get_or_insert_with(|| Box::new(rusty_h264_decoder::Decoder::new()));
+        match dec.decode(au) {
+            Ok(Some(f)) => Some((f.width, f.height, f.y, f.u, f.v)),
+            Ok(None) => None,
+            Err(_) => {
+                self.errors += 1;
+                None
+            }
+        }
+    }
+
+    #[cfg(not(feature = "avc"))]
+    fn decode(&mut self, _au: &[u8]) -> Option<Picture> {
+        None
+    }
+}
+
+/// One BT.601 limited-range Y'CbCr pixel as 8-bit R, G, B.
+fn rgb(y: u8, u: u8, v: u8) -> [u8; 3] {
+    let (c, d, e) = (298 * (y as i32 - 16), u as i32 - 128, v as i32 - 128);
+    let f = |x: i32| ((x + 128) >> 8).clamp(0, 255) as u8;
+    [f(c + 409 * e), f(c - 100 * d - 208 * e), f(c + 516 * d)]
+}
+
+/// A pixel in the PSP's pixel format `fmt` (0 5650, 1 5551, 2 4444, 3 8888), opaque.
+fn pack(fmt: u32, [r, g, b]: [u8; 3]) -> u32 {
+    let (r, g, b) = (r as u32, g as u32, b as u32);
+    match fmt {
+        0 => (r >> 3) | (g >> 2) << 5 | (b >> 3) << 11,
+        1 => (r >> 3) | (g >> 3) << 5 | (b >> 3) << 10 | 1 << 15,
+        2 => (r >> 4) | (g >> 4) << 4 | (b >> 4) << 8 | 0xF << 12,
+        _ => r | g << 8 | b << 16 | 0xFF << 24,
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -313,6 +385,11 @@ fn flush(c: &mut Ctx) {
         r.atrac_read = r.written;
         r.v_off = 0;
     }
+    // A fresh decoder: the stream resumes at an IDR picture.
+    if let Some(m) = c.k.mpeg.handles.get_mut(&h) {
+        m.au.clear();
+        m.avc = m.avc.clone();
+    }
     c.ret(0);
 }
 
@@ -400,6 +477,8 @@ fn sceMpegGetAvcAu(c: &mut Ctx) {
     let mut win: [(u8, u64, u32); 3] = [(0xFF, 0, 0); 3];
     let mut boundary = None;
     let mut any = false;
+    // The AU's bytes, for the decoder.
+    let mut bytes_out = Vec::new();
     'scan: for n in r.video_read..r.written {
         let (bytes, _) = pack_payload(c, addr(n), VIDEO_ID);
         let from = if n == r.video_read { r.v_off as usize } else { 0 };
@@ -409,8 +488,11 @@ fn sceMpegGetAvcAu(c: &mut Ctx) {
             let own = win[0].1 == cursor.0 && win[0].2 <= cursor.1 + 1;
             if v & 0x1F == 9 && (win[0].0, win[1].0, win[2].0) == (0, 0, 1) && !own {
                 boundary = Some((win[0].1, win[0].2));
+                // The next AU's start code is not this one's.
+                bytes_out.truncate(bytes_out.len().saturating_sub(3));
                 break 'scan;
             }
+            bytes_out.push(v);
             win = [win[1], win[2], (v, n, i as u32)];
         }
     }
@@ -437,6 +519,9 @@ fn sceMpegGetAvcAu(c: &mut Ctx) {
     }
     r.v_last_pts = Some(pts);
     (r.video_read, r.v_off) = (next.0, next.1);
+    if let Some(m) = c.k.mpeg.handles.get_mut(&h) {
+        m.au = bytes_out;
+    }
     c.ret(0);
 }
 
@@ -489,13 +574,35 @@ fn sceMpegAvcDecodeMode(c: &mut Ctx) {
     c.ret(0);
 }
 
-/// A black 272-line frame at `*buf`, `width` pixels a line; `*init` = 1, a frame was output.
+/// Decodes the last AU into a 272-line frame at `*buf`, `width` pixels a line, in the handle's
+/// pixel format (black when there is no picture); `*init` = 1, a frame was output.
 fn sceMpegAvcDecode(c: &mut Ctx) {
     let (h, width, buf, init) = (handle(c, c.arg(0)), c.arg(2), c.arg(3), c.arg(4));
     let fmt = c.k.mpeg.handles.get(&h).map_or(3, |m| m.pixel_format);
     let bpp = if fmt == 3 { 4 } else { 2 };
     let dst = c.mem.read32(buf);
-    c.mem.fill(dst, 0, (width.min(1024) * 272 * bpp) as usize);
+    let stride = width.min(1024) as usize;
+    let pic = c.k.mpeg.handles.get_mut(&h).and_then(|m| {
+        let au = std::mem::take(&mut m.au);
+        m.avc.decode(&au)
+    });
+    match pic {
+        Some((w, ht, y, u, v)) => {
+            let mut out = vec![0u8; stride * 272 * bpp as usize];
+            for row in 0..ht.min(272) {
+                for col in 0..w.min(stride) {
+                    let (ci, yi) = ((row / 2) * (w / 2) + col / 2, row * w + col);
+                    let p = pack(fmt, rgb(y[yi], u[ci], v[ci]));
+                    let o = (row * stride + col) * bpp as usize;
+                    out[o..o + bpp as usize].copy_from_slice(&p.to_le_bytes()[..bpp as usize]);
+                }
+            }
+            c.mem.write_bytes(dst, &out);
+        }
+        None => {
+            c.mem.fill(dst, 0, stride * 272 * bpp as usize);
+        }
+    }
     if init != 0 {
         c.mem.write32(init, 1);
     }
@@ -545,5 +652,30 @@ mod tests {
         let q = |k: usize| enc[k] as u64;
         let back = ((q(0) >> 1) & 7) << 30 | q(1) << 22 | (q(2) >> 1) << 15 | q(3) << 7 | q(4) >> 1;
         assert_eq!(back, pts);
+    }
+}
+
+#[cfg(test)]
+mod pixel_tests {
+    use super::*;
+
+    #[test]
+    fn bt601_limited_range_to_rgb() {
+        assert_eq!(rgb(16, 128, 128), [0, 0, 0]);
+        assert_eq!(rgb(235, 128, 128), [255, 255, 255]);
+        // 75% red, green and blue bars (BT.601 limited-range codes).
+        let close = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 2);
+        assert!(close(rgb(65, 100, 212), [191, 0, 0]), "{:?}", rgb(65, 100, 212));
+        assert!(close(rgb(112, 72, 58), [0, 191, 0]), "{:?}", rgb(112, 72, 58));
+        assert!(close(rgb(35, 212, 114), [0, 0, 191]), "{:?}", rgb(35, 212, 114));
+    }
+
+    #[test]
+    fn pixel_formats_pack_rgb() {
+        let c = [0xF8, 0xFC, 0xF0];
+        assert_eq!(pack(3, c), 0xFFF0_FCF8);
+        assert_eq!(pack(0, c), 0x1F | 0x3F << 5 | 0x1E << 11);
+        assert_eq!(pack(1, c), 0x1F | 0x1F << 5 | 0x1E << 10 | 1 << 15);
+        assert_eq!(pack(2, c), 0xF | 0xF << 4 | 0xF << 8 | 0xF << 12);
     }
 }
