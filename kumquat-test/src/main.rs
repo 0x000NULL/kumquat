@@ -53,6 +53,9 @@ struct Args {
     /// After the run, print memory as words: --peek 09eb2340:64 (hex address, byte count).
     #[arg(long)]
     peek: Vec<String>,
+    /// After the run, disassemble memory: --disasm 088779c4:32 (hex address, instruction count).
+    #[arg(long)]
+    disasm: Vec<String>,
 }
 
 /// What a boot executable is: missing, empty, encrypted (~PSP), an ELF/PRX, or other.
@@ -189,6 +192,16 @@ fn run(a: &Args) -> anyhow::Result<bool> {
         for row in (0..len).step_by(16) {
             let words: Vec<String> = (row..(row + 16).min(len)).step_by(4).map(|o| format!("{:08x}", psp.mem.read32(addr + o))).collect();
             println!("{:08x}: {}", addr + row, words.join(" "));
+        }
+    }
+    for p in &a.disasm {
+        let (addr, n) = p.split_once(':').unwrap_or((p, "16"));
+        let addr = u32::from_str_radix(addr.trim_start_matches("0x"), 16)?;
+        let n: u32 = n.parse()?;
+        for i in 0..n {
+            let pc = addr + 4 * i;
+            let op = psp.mem.read32(pc);
+            println!("{pc:08x}: {op:08x}  {}", kumquat_core::cpu::disasm::disasm(op, pc));
         }
     }
     for (name, n) in &psp.kernel.missing {

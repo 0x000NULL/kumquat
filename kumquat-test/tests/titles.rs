@@ -209,3 +209,32 @@ fn ratchet_movie_plays_its_registered_audio_stream() {
     eprintln!("ratchet movie rms {rms:.0}");
     assert!(rms > 1000.0, "movie nearly silent: rms {rms:.0} over {} samples", sound.len());
 }
+
+/// M6: Ridge Racer's driver profile. With a fresh memory stick, NEW GAME opens the OSK; the
+/// game's second (refused) OSK setup clears the fields, so the name and result are written when
+/// the game shuts the keyboard down. Then the game saves the profile to the stick and goes on to
+/// World Tours (before, it faded back to the title with no save).
+#[test]
+fn ridge_racer_driver_profile_saves() {
+    let Some(dir) = kumquat_test::roms_dir() else { return };
+    let path = dir.join("Ridge Racer (USA) (En,Fr,De,Es,It).chd");
+    assert!(path.exists(), "KUMQUAT_ROMS is set but {} is missing", path.display());
+    let script = kumquat_test::InputScript::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/inputs/ridgeracer-profile.toml"),
+    )
+    .unwrap();
+    let mut psp = kumquat_test::open(&path).unwrap();
+    let ms = std::env::temp_dir().join(format!("kumquat-ridge-profile-{}", std::process::id()));
+    std::fs::create_dir_all(&ms).unwrap();
+    psp.kernel.io.ms_root = Some(ms.clone());
+    for f in 1..=3000 {
+        psp.kernel.buttons = script.buttons(f - 1).unwrap();
+        psp.run_frame();
+    }
+    let save = ms.join("PSP/SAVEDATA/ULUS10001000");
+    let saved = ["PARAM.SFO", "DATA.BIN"].map(|n| save.join(n).is_file());
+    std::fs::remove_dir_all(&ms).ok();
+    assert!(psp.exit().is_none(), "Ridge Racer stopped: {:?}", psp.exit());
+    assert!(psp.kernel.missing.is_empty(), "missing NIDs: {:?}", psp.kernel.missing);
+    assert_eq!(saved, [true, true], "no driver profile saved (PARAM.SFO, DATA.BIN) in {}", save.display());
+}

@@ -168,6 +168,10 @@ fn sceUtilitySavedataShutdownStart(c: &mut Ctx) {
 // The on-screen keyboard (psputility_osk.h), basic until M6 brings a keyboard: the player
 // "enters" each field's initial text, or OSK_DEFAULT when it has none. Status (psputility.h
 // PSP_UTILITY_DIALOG_*): 1 init, 2 visible, 3 quit (the game shuts it down), 4 finished, 0.
+// The text and each field's result are written when the game shuts the keyboard down, not at
+// init: Ridge Racer runs its OSK setup twice (the second InitStart is refused as busy) and the
+// second setup clears the results, so results written at init were lost and its driver-profile
+// name came back "unchanged".
 
 const OSK_DEFAULT: &str = "KUMQUAT";
 
@@ -179,6 +183,16 @@ fn sceUtilityOskInitStart(c: &mut Ctx) {
     if c.k.osk_status != 0 {
         return c.ret(0x8011_0001);
     }
+    c.mem.write32(p + 28, 0);
+    c.k.osk_params = p;
+    c.k.osk_status = 1;
+    c.k.osk_since = c.k.vblanks;
+    c.ret(0);
+}
+
+/// Writes each field's entered text and its result (the player accepted it).
+fn osk_finish(c: &mut Ctx) {
+    let p = c.k.osk_params;
     let (count, data) = (c.mem.read32(p + 48), c.mem.read32(p + 52));
     for i in 0..count.min(16) {
         let d = data + 52 * i;
@@ -209,10 +223,6 @@ fn sceUtilityOskInitStart(c: &mut Ctx) {
         // PSP_UTILITY_OSK_RESULT_CHANGED: the player accepted the text.
         c.mem.write32(d + 44, 2);
     }
-    c.mem.write32(p + 28, 0);
-    c.k.osk_status = 1;
-    c.k.osk_since = c.k.vblanks;
-    c.ret(0);
 }
 
 /// Frames the keyboard spends opening, being typed in, and closing (as a player would, so a
@@ -243,6 +253,7 @@ fn sceUtilityOskShutdownStart(c: &mut Ctx) {
     if c.k.osk_status != 3 {
         return c.ret(0x8011_0001);
     }
+    osk_finish(c);
     c.k.osk_status = 4;
     c.k.osk_since = c.k.vblanks;
     c.ret(0);
