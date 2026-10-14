@@ -17,7 +17,8 @@ cargo build --profile dist -p kumquat-frontend
 kumquat=target/dist/kumquat
 [ -x "$kumquat" ] || kumquat=target/dist/kumquat.exe
 
-# frames | image | input script | expected hash | what is on screen at the end
+# frames | image | input script | expected hash | what is on screen at the end | "ms" when the row
+# needs a memory stick (a fresh empty temporary directory each run)
 rows=(
   "1100|Lumines - Puzzle Fusion (USA) (En,Ja).chd|lumines.toml|68fca5e100d78c39|Lumines: the title"
   "2400|Patapon (USA).chd|patapon.toml|5d494e1211d41feb|Patapon: the title"
@@ -26,11 +27,19 @@ rows=(
 
 fail=0
 for row in "${rows[@]}"; do
-  IFS='|' read -r frames image input want what <<<"$row"
+  IFS='|' read -r frames image input want what stick <<<"$row"
   best_p99=""
   best_fps=""
   for run in 1 2; do
-    line=$("$kumquat" --bench "$frames" --input "tests/inputs/$input" "$roms/$image")
+    ms=()
+    if [ "$stick" = "ms" ]; then
+      msdir=$(mktemp -d)
+      ms=(--ms "$msdir")
+    fi
+    line=$("$kumquat" --bench "$frames" --input "tests/inputs/$input" ${ms[@]+"${ms[@]}"} "$roms/$image")
+    if [ "$stick" = "ms" ]; then
+      rm -rf "$msdir"
+    fi
     echo "run $run: $line"
     got=${line##*hash=}
     if [ "$got" != "$want" ]; then

@@ -1,0 +1,63 @@
+# Ratchet & Clank: Size Matters (with an empty memory stick) from boot into New Game's in-engine
+# space flight to Pokitaru: START at the title, DOWN to "New Game", then X every 100 frames
+# (through the confirmations; X does not skip the flight). The flight runs from about frame
+# 1950 to 2700.
+[[step]]
+at = 1500
+buttons = ["START"]
+frames = 4
+
+[[step]]
+at = 1650
+buttons = ["DOWN"]
+frames = 4
+
+[[step]]
+at = 1750
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 1850
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 1950
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2050
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2150
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2250
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2350
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2450
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2550
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2650
+buttons = ["CROSS"]
+frames = 4

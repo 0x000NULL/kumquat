@@ -1,5 +1,5 @@
 //! `kumquat`, the desktop player. M0 ships the headless runner (`--headless --frames N --dump
-//! out.png <image>`) and `--bench N [--input script.toml] <image>` measures speed; the window, library, pads and save slots arrive at M6 on the fruit-basket
+//! out.png <image>`) and `--bench N [--input script.toml] [--ms dir] <image>` measures speed; the window, library, pads and save slots arrive at M6 on the fruit-basket
 //! crates. The LAUNCHER-CONTRACT flags are accepted now so the launcher's command line parses.
 
 use clap::Parser;
@@ -25,6 +25,10 @@ struct Args {
     /// An input script (tests/inputs/*.toml) for --bench.
     #[arg(long)]
     input: Option<PathBuf>,
+    /// Back ms0: with this host directory for --bench (an empty scratch directory: games may
+    /// write into it).
+    #[arg(long)]
+    ms: Option<PathBuf>,
     /// LAUNCHER-CONTRACT: load this save slot on start.
     #[arg(long)]
     slot: Option<u32>,
@@ -46,7 +50,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     if let Some(frames) = a.bench {
-        return match bench(&image, frames, a.input.as_deref()) {
+        return match bench(&image, frames, a.input.as_deref(), a.ms) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("kumquat: {e:#}");
@@ -81,12 +85,13 @@ fn main() -> ExitCode {
 /// `--bench N`: N frames unpaced, the picture taken every frame, then one line: title, frames,
 /// frames per second, speed against 60 Hz, the worst frame time (overall and after frame 60), the
 /// 50th, 90th, 99th and 99.9th percentile frame times after frame 60, and the frame hash.
-fn bench(image: &std::path::Path, frames: u32, input: Option<&std::path::Path>) -> anyhow::Result<()> {
+fn bench(image: &std::path::Path, frames: u32, input: Option<&std::path::Path>, ms: Option<PathBuf>) -> anyhow::Result<()> {
     let script = match input {
         Some(p) => kumquat_test::InputScript::load(p)?,
         None => kumquat_test::InputScript::default(),
     };
     let mut psp = kumquat_test::open(image)?;
+    psp.kernel.io.ms_root = ms;
     let (mut worst, mut worst60) = (0f64, 0f64);
     let mut steady = Vec::with_capacity(frames as usize);
     // KUMQUAT_BENCH_WORST=n: the n slowest frames with what they did (instructions, GE pixels,
