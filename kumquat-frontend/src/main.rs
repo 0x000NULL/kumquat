@@ -98,6 +98,13 @@ fn bench(image: &std::path::Path, frames: u32, input: Option<&std::path::Path>, 
     // primitives), on stderr.
     let show_worst: usize = std::env::var("KUMQUAT_BENCH_WORST").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     let mut per_frame: Vec<(f64, u32, u64, u64, u64)> = Vec::new();
+    // KUMQUAT_BENCH_MIPS=a-b: instructions per second of wall time over frames a..=b (the
+    // CPU-bound stretches), on stderr.
+    let mips: Option<(u32, u32)> = std::env::var("KUMQUAT_BENCH_MIPS").ok().and_then(|v| {
+        let (a, b) = v.split_once('-')?;
+        Some((a.parse().ok()?, b.parse().ok()?))
+    });
+    let (mut mips_i, mut mips_t) = (0u64, 0f64);
     let t0 = std::time::Instant::now();
     let mut last = t0;
     for f in 1..=frames {
@@ -108,6 +115,10 @@ fn bench(image: &std::path::Path, frames: u32, input: Option<&std::path::Path>, 
         let now = std::time::Instant::now();
         let dt = (now - last).as_secs_f64();
         worst = worst.max(dt);
+        if mips.is_some_and(|(a, b)| (a..=b).contains(&f)) {
+            mips_i += psp.cpu.retired - i0;
+            mips_t += dt;
+        }
         if show_worst > 0 {
             let k = &psp.kernel.ge;
             per_frame.push((dt, f, psp.cpu.retired - i0, k.pixels - px0, k.prims - pr0));
@@ -119,6 +130,13 @@ fn bench(image: &std::path::Path, frames: u32, input: Option<&std::path::Path>, 
         last = now;
     }
     let dt = t0.elapsed().as_secs_f64();
+    if let Some((a, b)) = mips {
+        eprintln!("frames {a}-{b}: {:.1} MIPS ({mips_i} instructions in {:.1}ms)", mips_i as f64 / mips_t / 1e6, mips_t * 1000.0);
+        if let Some(c) = &psp.cpu.blocks {
+            let pct = c.ran as f64 * 100.0 / psp.cpu.retired.max(1) as f64;
+            eprintln!("cached interpreter: {} blocks built, {pct:.1}% of all instructions in blocks", c.built);
+        }
+    }
     per_frame.sort_by(|a, b| b.0.total_cmp(&a.0));
     for (t, f, i, px, pr) in per_frame.iter().take(show_worst) {
         eprintln!("frame {f}: {:.2}ms instructions={i} pixels={px} prims={pr}", t * 1000.0);

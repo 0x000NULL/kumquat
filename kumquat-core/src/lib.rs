@@ -96,6 +96,8 @@ pub fn umd_executable(iso: &mut Iso) -> Result<(Vec<u8>, String), BootError> {
 impl Psp {
     pub fn new() -> Psp {
         let mut psp = Psp { cpu: Cpu::default(), mem: Memory::new(), kernel: Kernel::new(), sfo: None };
+        // The cached interpreter, unless KUMQUAT_CPU=plain asks for the reference.
+        psp.cpu.set_cached(std::env::var("KUMQUAT_CPU").map_or(true, |v| v != "plain"));
         psp.kernel.install(&mut psp.mem);
         psp.kernel.reserve_low();
         psp

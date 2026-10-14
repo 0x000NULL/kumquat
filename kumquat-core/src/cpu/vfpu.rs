@@ -274,6 +274,7 @@ impl Vfpu {
 
 impl Cpu {
     /// COP2 (opcode 12h): mfv/mfvc, mtv/mtvc and the bvf/bvt branches.
+    #[inline(never)]
     pub(super) fn cop2(&mut self, op: u32, rt: usize, pc: u32, btarget: u32) -> Result<(), (Exc, u32)> {
         match (op >> 21) & 31 {
             0x03 => {
@@ -296,6 +297,7 @@ impl Cpu {
     }
 
     /// The VFPU loads and stores: lv.s/sv.s, lv.q/sv.q, lvl.q/lvr.q, svl.q/svr.q.
+    #[inline(never)]
     pub(super) fn vfpu_mem(&mut self, mem: &mut Memory, op: u32, base: u32) -> Result<(), (Exc, u32)> {
         let a = base.wrapping_add(sext16(op & 0xFFFC));
         let store = matches!(op >> 26, 0x3A | 0x3D | 0x3E);
@@ -328,6 +330,7 @@ impl Cpu {
     }
 
     /// The VFPU's operate spaces (opcodes 18h, 19h, 1Bh, 34h, 37h, 3Ch, 3Fh).
+    #[inline(never)]
     pub(super) fn vfpu_op(&mut self, op: u32, pc: u32) -> Result<(), (Exc, u32)> {
         let n = size(op);
         let (vd, vs, vt) = (op & 0x7F, (op >> 8) & 0x7F, (op >> 16) & 0x7F);

@@ -18,14 +18,21 @@ pub const USER_END: u32 = RAM_BASE + RAM_SIZE;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unmapped(pub u32);
 
+/// Every write to RAM goes through these methods (`ram` is not public): the CPU's block cache
+/// watches the pages that hold code, and [`Memory::watched_writes`] counts the writes that land
+/// on them. Code that must write RAM some other way calls [`Memory::touch_all`].
 #[derive(Clone)]
 pub struct Memory {
-    pub ram: Vec<u8>,
+    pub(crate) ram: Vec<u8>,
     pub vram: Vec<u8>,
     pub scratch: Vec<u8>,
     /// Loads and stores that reached a hardware register (or nothing): counted, not emulated.
     pub io_reads: u64,
     pub io_writes: u64,
+    /// RAM's 4 KB pages being watched (empty until something watches).
+    watch: Vec<bool>,
+    /// Writes that reached a watched page.
+    watched: u64,
 }
 
 impl Default for Memory {
@@ -90,7 +97,55 @@ impl Memory {
             scratch: vec![0; SCRATCH_SIZE as usize],
             io_reads: 0,
             io_writes: 0,
+            watch: Vec::new(),
+            watched: 0,
         }
+    }
+
+    /// RAM, to read.
+    pub fn ram(&self) -> &[u8] {
+        &self.ram
+    }
+
+    /// Watches the RAM pages under `len` bytes at `addr` (physical, any segment).
+    pub fn watch(&mut self, addr: u32, len: u32) {
+        let p = (addr & 0x1FFF_FFFF).wrapping_sub(RAM_BASE);
+        if p >= RAM_SIZE || len == 0 {
+            return;
+        }
+        if self.watch.is_empty() {
+            self.watch = vec![false; (RAM_SIZE >> 12) as usize];
+        }
+        let end = (p + (len - 1)).min(RAM_SIZE - 1);
+        self.watch[(p >> 12) as usize..=(end >> 12) as usize].fill(true);
+    }
+
+    /// Writes that reached a watched page so far.
+    #[inline(always)]
+    pub fn watched_writes(&self) -> u64 {
+        self.watched
+    }
+
+    /// Counts a write of `len` bytes at `addr` if it reaches a watched page.
+    #[inline(always)]
+    fn touch(&mut self, addr: u32, len: usize) {
+        if self.watch.is_empty() || len == 0 {
+            return;
+        }
+        let p = (addr & 0x1FFF_FFFF).wrapping_sub(RAM_BASE);
+        if p >= RAM_SIZE {
+            return;
+        }
+        let end = (p as usize + (len - 1)).min(RAM_SIZE as usize - 1);
+        if self.watch[p as usize >> 12..=end >> 12].contains(&true) {
+            self.watched += 1;
+        }
+    }
+
+    /// For a writer that bypasses these methods (a savestate load): counts as a write to every
+    /// watched page.
+    pub fn touch_all(&mut self) {
+        self.watched += 1;
     }
 
     /// The bytes behind `addr` to the end of its region, or `None` if nothing is there.
@@ -104,14 +159,26 @@ impl Memory {
         }
     }
 
+    /// The bytes behind `addr` to the end of its region, to write: callers count the write
+    /// with `touch` first.
     #[inline]
-    pub fn slice_mut(&mut self, addr: u32) -> Option<&mut [u8]> {
+    fn slice_mut(&mut self, addr: u32) -> Option<&mut [u8]> {
         match region(addr) {
             Region::Ram(o) => Some(&mut self.ram[o..]),
             Region::Vram(o) => Some(&mut self.vram[o..]),
             Region::Scratch(o) => Some(&mut self.scratch[o..]),
             Region::None => None,
         }
+    }
+
+    /// Up to `len` bytes at `addr` to write (fewer where the region ends), or `None` if nothing
+    /// is there.
+    #[inline]
+    pub fn slice_mut_n(&mut self, addr: u32, len: usize) -> Option<&mut [u8]> {
+        self.touch(addr, len);
+        let s = self.slice_mut(addr)?;
+        let n = len.min(s.len());
+        Some(&mut s[..n])
     }
 
     /// For the GE's fast path: the `len` bytes at `addr` (a texture) to read, beside the VRAM
@@ -196,6 +263,7 @@ impl Memory {
 
     #[inline(always)]
     pub fn write32(&mut self, addr: u32, v: u32) {
+        self.touch(addr, 4);
         match self.slice_mut(addr) {
             Some(s) if s.len() >= 4 => s[..4].copy_from_slice(&v.to_le_bytes()),
             _ => self.io_writes += 1,
@@ -204,6 +272,7 @@ impl Memory {
 
     #[inline(always)]
     pub fn write16(&mut self, addr: u32, v: u16) {
+        self.touch(addr, 2);
         match self.slice_mut(addr) {
             Some(s) if s.len() >= 2 => s[..2].copy_from_slice(&v.to_le_bytes()),
             _ => self.io_writes += 1,
@@ -212,6 +281,7 @@ impl Memory {
 
     #[inline(always)]
     pub fn write8(&mut self, addr: u32, v: u8) {
+        self.touch(addr, 1);
         match self.slice_mut(addr) {
             Some(s) => s[0] = v,
             None => self.io_writes += 1,
@@ -228,6 +298,7 @@ impl Memory {
 
     /// Copies `data` into guest memory; returns false (and writes nothing) if it does not fit.
     pub fn write_bytes(&mut self, addr: u32, data: &[u8]) -> bool {
+        self.touch(addr, data.len());
         match self.slice_mut(addr) {
             Some(s) if s.len() >= data.len() => {
                 s[..data.len()].copy_from_slice(data);
@@ -239,6 +310,7 @@ impl Memory {
 
     /// Fills `len` bytes at `addr` with `v`; false if the range is not all memory.
     pub fn fill(&mut self, addr: u32, v: u8, len: usize) -> bool {
+        self.touch(addr, len);
         match self.slice_mut(addr) {
             Some(s) if s.len() >= len => {
                 s[..len].fill(v);

@@ -818,7 +818,7 @@ pub(super) fn pack(fmt: u32, c: [u32; 4]) -> u32 {
 /// run stays inside one region, else one write at a time (as the pixel path would).
 fn fill(mem: &mut Memory, a: u32, bpp: u32, n: u32, v: u32) {
     let len = (n * bpp) as usize;
-    if let Some(s) = mem.slice_mut(a)
+    if let Some(s) = mem.slice_mut_n(a, len)
         && s.len() >= len
     {
         if bpp == 4 {

@@ -12,6 +12,7 @@
 //! return address). Exceptions do not vector anywhere: a fault stops the run and the kernel
 //! reports it.
 
+pub mod cache;
 pub mod cop0;
 pub mod disasm;
 pub mod fpu;
@@ -100,6 +101,10 @@ pub struct Cpu {
     pub cop0: Cop0,
     /// Instructions retired.
     pub retired: u64,
+    /// The block cache when the cached interpreter is on (cache.rs); `None` runs the plain
+    /// interpreter, the reference. Not saved: blocks are rebuilt from memory.
+    #[cfg_attr(feature = "savestate", serde(skip))]
+    pub blocks: Option<cache::Blocks>,
 }
 
 impl Default for Cpu {
@@ -115,6 +120,7 @@ impl Default for Cpu {
             ll: false,
             cop0: Cop0::default(),
             retired: 0,
+            blocks: None,
         }
     }
 }
@@ -167,14 +173,35 @@ impl Cpu {
         }
     }
 
+    /// Turns the cached interpreter on or off (it starts off).
+    pub fn set_cached(&mut self, on: bool) {
+        self.blocks = on.then(cache::Blocks::new);
+    }
+
     /// Runs up to `budget` instructions. Stops early on a syscall, a break or a fault.
     pub fn run(&mut self, mem: &mut Memory, budget: u32) -> Stop {
+        if let Some(mut b) = self.blocks.take() {
+            let stop = self.run_blocks(&mut b, mem, budget);
+            self.blocks = Some(b);
+            return stop;
+        }
+        self.run_plain(mem, budget)
+    }
+
+    #[inline(never)]
+    fn run_plain(&mut self, mem: &mut Memory, budget: u32) -> Stop {
         for _ in 0..budget {
             if let Flow::Stop(s) = self.step(mem) {
                 return s;
             }
         }
         Stop::Budget
+    }
+
+    /// One instruction, out of line (the cached interpreter's way between blocks).
+    #[inline(never)]
+    fn step_one(&mut self, mem: &mut Memory) -> Flow {
+        self.step(mem)
     }
 
     /// Executes one instruction.
@@ -384,6 +411,7 @@ impl Cpu {
         Ok(Flow::Next)
     }
 
+    #[inline(always)]
     fn special(&mut self, op: u32, rs: usize, rt: usize, pc: u32) -> Result<Flow, (Exc, u32)> {
         let rd = ((op >> 11) & 31) as usize;
         let s = self.r[rs];
@@ -478,12 +506,15 @@ impl Cpu {
     }
 
     /// SPECIAL2 (opcode 1Ch): HALT, MFIC, MTIC. Kernel-only: user code never gets here.
+    #[cold]
+    #[inline(never)]
     fn special2(&mut self, op: u32, pc: u32) -> Result<(), (Exc, u32)> {
         let _ = op;
         Err((Exc::Ri, pc))
     }
 
     /// SPECIAL3 (opcode 1Fh): EXT, INS and the BSHFL group.
+    #[inline(never)]
     fn special3(&mut self, op: u32, rs: usize, rt: usize, pc: u32) -> Result<(), (Exc, u32)> {
         let rd = ((op >> 11) & 31) as usize;
         let sa = (op >> 6) & 31;
@@ -519,6 +550,8 @@ impl Cpu {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     fn cop0_op(&mut self, op: u32, rs: usize, rt: usize, pc: u32) -> Result<(), (Exc, u32)> {
         let rd = ((op >> 11) & 31) as usize;
         match rs {
@@ -529,6 +562,7 @@ impl Cpu {
         Ok(())
     }
 
+    #[inline(never)]
     fn cop1_op(&mut self, op: u32, rs: usize, rt: usize, pc: u32) -> Result<(), (Exc, u32)> {
         match rs {
             0x00 => self.set(rt, self.fpu.f[((op >> 11) & 31) as usize]),

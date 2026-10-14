@@ -167,3 +167,74 @@ fn fpu_basics() {
     assert_eq!(cpu.r[4], 4, "3.5 rounds to even");
     assert!(!cpu.fpu.cond());
 }
+
+/// The shape of the titles' hottest CPU loops (Ratchet & Clank's inflate copy with its CRC-32,
+/// Patapon's LZ copy): a byte copied and a table-driven CRC updated, 13 instructions a byte.
+/// `cargo test --profile dist -p kumquat-core cpu_speed -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn cpu_speed() {
+    let i = |op: u32, rs: u32, rt: u32, imm: u32| op << 26 | rs << 21 | rt << 16 | (imm & 0xFFFF);
+    let r = |rs: u32, rt: u32, rd: u32, sa: u32, f: u32| rs << 21 | rt << 16 | rd << 11 | sa << 6 | f;
+    let (v0, a0, a1, a2, t0, t1, s7) = (2, 4, 5, 6, 8, 9, 23);
+    let code = [
+        i(0x24, a0, t0, 0),      // lbu t0, 0(a0)
+        i(0x28, a1, t0, 0),      // sb t0, 0(a1)
+        i(0x0C, v0, t1, 0xFF),   // andi t1, v0, 0xff
+        r(t1, t0, t1, 0, 0x26),  // xor t1, t1, t0
+        r(0, t1, t1, 2, 0x00),   // sll t1, t1, 2
+        r(t1, s7, t1, 0, 0x21),  // addu t1, t1, s7
+        i(0x23, t1, t1, 0),      // lw t1, 0(t1)
+        r(0, v0, v0, 8, 0x02),   // srl v0, v0, 8
+        r(v0, t1, v0, 0, 0x26),  // xor v0, v0, t1
+        i(0x09, a0, a0, 1),      // addiu a0, a0, 1
+        i(0x09, a1, a1, 1),      // addiu a1, a1, 1
+        i(0x05, a0, a2, 0xFFF4), // bne a0, a2, -12
+        0,                       // nop
+        0x0000_000D,             // break
+    ];
+    let mut mem = Memory::new();
+    for (k, w) in code.iter().enumerate() {
+        mem.write32(BASE + 4 * k as u32, *w);
+    }
+    let (table, src, dst, n) = (0x0890_0000u32, 0x08A0_0000u32, 0x0960_0000u32, 3u32 << 22);
+    for k in 0..256u32 {
+        let mut c = k;
+        for _ in 0..8 {
+            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+        }
+        mem.write32(table + 4 * k, c);
+    }
+    for k in 0..n {
+        mem.write8(src + k, (k * 7 + k / 13) as u8);
+    }
+    // The CRC-32 of the source, as the loop should compute it.
+    let mut crc = !0u32;
+    for k in 0..n {
+        let b = mem.peek8(src + k) as u32;
+        crc = mem.peek32(table + 4 * ((crc ^ b) & 0xFF)) ^ (crc >> 8);
+    }
+    for cached in [false, true] {
+        let mut cpu = Cpu::default();
+        cpu.set_cached(cached);
+        (cpu.r[v0 as usize], cpu.r[a0 as usize], cpu.r[a1 as usize], cpu.r[a2 as usize], cpu.r[s7 as usize]) =
+            (!0, src, dst, src + n, table);
+        cpu.jump(BASE);
+        let t = std::time::Instant::now();
+        let mut stop = Stop::Budget;
+        while stop == Stop::Budget {
+            stop = cpu.run(&mut mem, 1 << 20);
+        }
+        let secs = t.elapsed().as_secs_f64();
+        assert!(matches!(stop, Stop::Break(_)), "{stop:?}");
+        assert_eq!(cpu.r[v0 as usize], crc);
+        let mode = if cached { "cached" } else { "plain" };
+        let built = cpu.blocks.as_ref().map_or(0, |b| b.built);
+        eprintln!(
+            "{mode}: {:.1} MIPS ({} instructions in {:.3}s, {built} blocks built)",
+            cpu.retired as f64 / secs / 1e6,
+            cpu.retired,
+            secs
+        );
+    }
+}

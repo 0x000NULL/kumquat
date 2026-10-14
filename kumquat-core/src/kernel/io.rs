@@ -237,7 +237,7 @@ fn sceIoRead(c: &mut Ctx) {
     let Some(o) = c.k.io.fds.get_mut(&fd) else {
         return c.ret(if fd == STDIN { 0 } else { ERRNO_INVALID_FILE_DESCRIPTOR });
     };
-    let Some(dst) = c.mem.slice_mut(buf) else { return c.ret(ERRNO_INVALID_ARGUMENT) };
+    let Some(dst) = c.mem.slice_mut_n(buf, size) else { return c.ret(ERRNO_INVALID_ARGUMENT) };
     let size = size.min(dst.len());
     let n = match o {
         Open::Umd { entry, pos, .. } => {
