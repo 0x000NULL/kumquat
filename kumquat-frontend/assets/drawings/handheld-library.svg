@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="436" height="264" viewBox="0 0 436 264" fill="none" stroke="#1A1A1A" stroke-width="1.5">
+  <!-- Library, right column: the handheld (Fig's tv-library.svg redrawn as the PlayStation
+       Portable, its screen 16:9 for the frontend's 240x136 picture). Layering, back to front:
+       the selected game's UMD case standing behind the handheld (drawn by the app at x=143 y=0,
+       150x84, label from y=21; the body hides it below y=56), then this drawing, then the game
+       picture at x=98 y=88, 240x136, 1x, with a 1.5px ink outline. Keycaps are placed by the
+       app: "X" under the face buttons at (387,166) in spot, "Z" under it at (387,196). The ring
+       round the CROSS button is the screen's selection mark. Line style of the Fruit Basket
+       drawings. -->
+  <rect x="40" y="50" width="90" height="10" rx="4" fill="#E7E0CF"/>
+  <rect x="306" y="50" width="90" height="10" rx="4" fill="#E7E0CF"/>
+  <rect x="1" y="56" width="434" height="200" rx="56" fill="#F4EFE3"/>
+  <rect x="86" y="76" width="264" height="160" rx="8" fill="#E7E0CF"/>
+  <path d="M38 112h12v12h12v12h-12v12h-12v-12h-12v-12h12z" fill="#E7E0CF"/>
+  <circle cx="44" cy="190" r="11" fill="#E7E0CF"/>
+  <circle cx="44" cy="190" r="5"/>
+  <circle cx="400" cy="100" r="8"/>
+  <circle cx="418" cy="118" r="8"/>
+  <circle cx="400" cy="136" r="8"/>
+  <circle cx="382" cy="118" r="8"/>
+  <circle cx="400" cy="136" r="12" stroke="#C8322A" stroke-width="3"/>
+  <rect x="270" y="243" width="16" height="7" rx="3.5"/>
+  <rect x="294" y="243" width="16" height="7" rx="3.5"/>
+  <g stroke-width="1">
+    <path d="M110 245h40"/><path d="M110 249h40"/>
+  </g>
+</svg>
