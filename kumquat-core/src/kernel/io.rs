@@ -242,6 +242,9 @@ impl super::Kernel {
 fn sceIoOpen(c: &mut Ctx) {
     let path = c.str_arg(0);
     let flags = c.arg(1);
+    if let Some(t) = c.k.trace.as_mut() {
+        t.push(format!("  open {path} flags {flags:#x}"));
+    }
     let io = &mut c.k.io;
     let Some(fd) = io.alloc_fd() else { return c.ret(ERRNO_TOO_MANY_OPEN_SYSTEM_FILES) };
     let r = match io.resolve(&path) {

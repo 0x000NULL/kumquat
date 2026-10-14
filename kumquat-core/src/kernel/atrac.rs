@@ -214,6 +214,7 @@ pub static ATRAC: Library = Library {
         func!(sceAtracAddStreamData, 2),
         func!(sceAtracGetBitrate, 2),
         func!(sceAtracGetChannel, 2),
+        func!(sceAtracGetOutputChannel, 2),
         func!(sceAtracSetLoopNum, 2),
         func!(sceAtracGetLoopStatus, 3),
         func!(sceAtracGetNextSample, 2),
@@ -497,6 +498,13 @@ fn sceAtracGetBitrate(c: &mut Ctx) {
     let p = c.arg(1);
     // kbps from the frame size: bytes per frame * 8 * frames per second.
     with(c, |a| a.block_align * 8 * 44_100 / a.frame_samples.max(1) / 1000, |c, v| out32(c, p, v));
+}
+
+/// (id, *channels): the channels DecodeData writes, always 2 here (a mono file comes out on
+/// both sides; Ratchet & Clank asks before each level's music).
+fn sceAtracGetOutputChannel(c: &mut Ctx) {
+    let p = c.arg(1);
+    with(c, |_| 2, |c, v| out32(c, p, v));
 }
 
 fn sceAtracGetChannel(c: &mut Ctx) {

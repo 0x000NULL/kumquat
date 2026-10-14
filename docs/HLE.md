@@ -112,7 +112,7 @@ from emulated time). In IoFileMgrForUser: sceIoAssign, stub (every device is mou
 |---|---|
 | sceKernelLoadModule, LoadModuleByID | basic: the game's own modules load and link; Sony's system modules on the disc (sc_sascore, libatrac3plus, pspnet*, ...) and anything in flash0: are records only, their libraries HLE'd |
 | sceKernelStartModule | basic: module_start in its own thread, the caller waits |
-| sceKernelStopModule, UnloadModule, SelfStopUnloadModule, StopUnloadSelfModule | basic |
+| sceKernelStopModule, UnloadModule, SelfStopUnloadModule, StopUnloadSelfModule | basic: UnloadModule frees the module's memory block (Ratchet & Clank sizes each level's heap after unloading its front end) |
 | sceKernelGetModuleIdByAddress, GetModuleId, GetModuleIdList, QueryModuleInfo | basic |
 
 ## sceAudio (`kernel/audio.rs`)
@@ -201,7 +201,7 @@ ATRAC3 (codec 0x1001) decodes through `codec/atrac3.rs` and ATRAC3plus (0x1000) 
 | sceAtracGetAtracID, ReleaseAtracID, SetData, SetDataAndGetID, SetHalfwayBuffer, SetHalfwayBufferAndGetID | basic (Patapon) |
 | sceAtracDecodeData | basic: ATRAC3 (Patapon's music) and ATRAC3plus (Ridge Racer's) decode |
 | sceAtracGetRemainFrame, GetStreamDataInfo, AddStreamData, GetNextSample, GetMaxSample, GetNextDecodePosition, GetSoundSample | basic (Patapon) |
-| sceAtracGetBitrate, GetChannel, SetLoopNum, GetLoopStatus, GetBufferInfoForReseting, ResetPlayPosition, GetSecondBufferInfo, SetSecondBuffer, GetInternalErrorInfo | basic |
+| sceAtracGetBitrate, GetChannel, GetOutputChannel (always 2), SetLoopNum, GetLoopStatus, GetBufferInfoForReseting, ResetPlayPosition, GetSecondBufferInfo, SetSecondBuffer, GetInternalErrorInfo | basic |
 
 ## sceImpose (`kernel/misc.rs`)
 

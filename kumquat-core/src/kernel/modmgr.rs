@@ -107,6 +107,7 @@ fn hle_module(c: &mut Ctx, path: &str) -> u32 {
         start_params: None,
         imports: 0,
         missing: Vec::new(),
+        block: 0,
     });
     uid
 }
@@ -182,9 +183,15 @@ fn sceKernelStopModule(c: &mut Ctx) {
     c.ret(0);
 }
 
+/// Removes the module and frees its memory (Ratchet & Clank unloads its 2.8 MB front end
+/// before each level and sizes the level's heap from what is then free).
 fn sceKernelUnloadModule(c: &mut Ctx) {
     let uid = c.arg(0);
-    c.k.modules.retain(|m| m.uid != uid);
+    let Some(i) = c.k.modules.iter().position(|m| m.uid == uid) else { return c.ret(UNKNOWN_MODULE) };
+    let m = c.k.modules.remove(i);
+    if m.block != 0 {
+        c.k.sysmem.user.free(m.block);
+    }
     c.ret(uid);
 }
 

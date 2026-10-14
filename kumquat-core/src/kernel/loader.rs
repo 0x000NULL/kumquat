@@ -29,6 +29,9 @@ pub struct Module {
     pub start_params: Option<(u32, u32, u32)>,
     pub imports: usize,
     pub missing: Vec<String>,
+    /// The partition block holding the module (0: none, an HLE'd system module), freed when
+    /// the module is unloaded.
+    pub block: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +86,7 @@ impl Kernel {
             start_params: None,
             imports: 0,
             missing: Vec::new(),
+            block,
         };
         self.link_imports(mem, &mut m);
         self.read_exports(mem, &mut m);

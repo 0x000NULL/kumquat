@@ -286,6 +286,11 @@ fn run(a: &Args) -> anyhow::Result<bool> {
                 f.op,
                 kumquat_core::cpu::disasm::disasm(f.op, f.pc)
             );
+            // The registers at the fault, four to a line.
+            for (i, r) in psp.cpu.r.chunks(4).enumerate() {
+                let regs: Vec<String> = r.iter().enumerate().map(|(j, v)| format!("r{:<2} {v:08x}", i * 4 + j)).collect();
+                println!("  {}", regs.join("  "));
+            }
             ok = false;
         }
         Some(Exit::Kernel(why)) => {

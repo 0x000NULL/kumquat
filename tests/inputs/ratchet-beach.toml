@@ -1,0 +1,108 @@
+# Ratchet & Clank with an empty memory stick, through New Game to the Pokitaru beach (M6): START
+# at the title, DOWN to "New Game", X every 100 frames through the confirmations and the space
+# flight, then START and X alternately every 60 frames (past the FMV and the level's intro).
+[[step]]
+at = 1500
+buttons = ["START"]
+frames = 4
+
+[[step]]
+at = 1650
+buttons = ["DOWN"]
+frames = 4
+
+[[step]]
+at = 1700
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 1800
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 1900
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2000
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2100
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2200
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2300
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2400
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2500
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2600
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2700
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2800
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2900
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2960
+buttons = ["START"]
+frames = 4
+
+[[step]]
+at = 3020
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 3080
+buttons = ["START"]
+frames = 4
+
+[[step]]
+at = 3140
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 3200
+buttons = ["START"]
+frames = 4
+
+[[step]]
+at = 3260
+buttons = ["CROSS"]
+frames = 4
+

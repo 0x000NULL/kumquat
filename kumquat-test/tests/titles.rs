@@ -325,3 +325,30 @@ fn patapon_new_game_plays_the_intro_movie() {
     assert!(csc > 300, "only {csc} movie frames converted");
     assert!(colours.len() > 200, "frame 3000 has {} colours: not a movie frame", colours.len());
 }
+
+/// M6 side thread: Ratchet & Clank reaches the Pokitaru beach with Ratchet on it. The game
+/// unloads its front-end module before the level and sizes the level's heap from what is then
+/// free; sceKernelUnloadModule kept the module's 2.8 MB, the HUD's buffer came back NULL, and a
+/// level display list was left with BASE 0, CALL 0 (and a fault at frame ~3140). Now no list
+/// fetches from unmapped memory and the game runs on.
+#[test]
+fn ratchet_reaches_the_beach() {
+    let Some(dir) = kumquat_test::roms_dir() else { return };
+    let path = dir.join("Ratchet & Clank - Size Matters (USA) (En,Fr,De,Es,It).chd");
+    assert!(path.exists(), "KUMQUAT_ROMS is set but {} is missing", path.display());
+    let script =
+        kumquat_test::InputScript::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/inputs/ratchet-beach.toml"))
+            .unwrap();
+    let ms = std::env::temp_dir().join(format!("kumquat-ratchet-beach-{}", std::process::id()));
+    std::fs::create_dir_all(&ms).unwrap();
+    let mut psp = kumquat_test::open(&path).unwrap();
+    psp.kernel.io.ms_root = Some(ms.clone());
+    for f in 1..=3400 {
+        psp.kernel.buttons = script.buttons(f - 1).unwrap();
+        psp.run_frame();
+    }
+    std::fs::remove_dir_all(&ms).ok();
+    assert!(psp.exit().is_none(), "Ratchet stopped: {:?}", psp.exit());
+    assert!(psp.kernel.missing.is_empty(), "missing NIDs: {:?}", psp.kernel.missing);
+    assert_eq!(psp.kernel.ge.unmapped_returns, 0, "a display list called into unmapped memory");
+}
