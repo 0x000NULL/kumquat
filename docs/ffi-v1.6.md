@@ -1,10 +1,11 @@
-# kumquat-ffi: CORE-ABI mapping and v1.6 (DRAFT)
+# kumquat-ffi: CORE-ABI mapping and v1.6
 
-**Status: DRAFT 2026-10-14, reviewed by the iOS and Android apps;
-both agreed with amendments, which are folded in below (marked "(review)"). Awaiting their final
-yes, then it is frozen as v1.6. Nothing here is frozen.** The plan called this
-"the v1.5 save-directory draft"; v1.5 went to Starfruit (frozen 2026-10-14), so Kumquat's
-additions are **v1.6**.
+**Status: FROZEN 2026-10-14 (agreed by iOS and Android).** Reviewed by the iOS and Android
+apps; their amendments are folded in (marked "(review)"), and both
+gave a final yes on 534dc23 with two changes made here: the fixed host-error table and the
+live-stick rule. Any change from here is a new CORE-ABI revision. The
+plan called this "the v1.5 save-directory draft"; v1.5 went to Starfruit (frozen 2026-10-14), so
+Kumquat's additions are **v1.6**.
 
 Kumquat (PlayStation Portable, No. 14, `fb_kumquat_`) on fruit-basket-ios `docs/CORE-ABI.md`.
 Part 1 is what the existing calls (v1.0, v1.1 and the v1.3 pieces a disc machine needs) mean on
@@ -78,8 +79,8 @@ All additive. No v1.0-v1.5 signature, layout or meaning changes.
    encrypted-only boot executable (Kumquat boots a plain `BOOT.BIN`, else a plain `EBOOT.BIN`).
    There is no disc swap (the PSP has one UMD and no game asks to change it).
    - **CHD** (review, item 10): the crate is **`chd` 0.3.4** (chd-rs), pure Rust: its codecs are
-     `claxon` (FLAC), `flate2` on its default `miniz_oxide` backend, `lzma-rs-perf-exp` and
-     `ruzstd`. No `-sys` crate and no `cc` build step in kumquat-ffi's tree (`cargo tree -e
+     `claxon` (FLAC), `flate2` on pure-Rust backends (`zlib-rs`, `miniz_oxide`),
+     `lzma-rs-perf-exp` and `ruzstd`. No `-sys` crate and no `cc` build step in kumquat-ffi's tree (`cargo tree -e
      normal,build`), so nothing duplicates symbols in the shared `libfbcore.a`. Fig's core reads
      no CHD (only its fig-test does, with the same crate and version); Kumquat's reader sits in
      `kumquat-core` behind the feature `chd`, which kumquat-ffi enables.
@@ -116,12 +117,32 @@ All additive. No v1.0-v1.5 signature, layout or meaning changes.
      the `fb_kumquat_` call that made it returns: the core holds no user-space buffer across
      calls (open handles are fine; they are unbuffered). So the app may read or copy the folder
      whenever no `fb_kumquat_` call is running. There is no flush call; a crash or a killed app
-     loses only what the game had not written. **Importing into a live stick is undefined:** the
-     app writes into the folder only when no core has it set, or before `create`.
-   - **Host errors** (review, item 4). A full disk, a permission refusal or an I/O error reach
-     the game as the PSP's I/O error with the same POSIX number (`0x80010000 | errno`: ENOSPC
-     `0x8001001C`, EACCES `0x8001000D`, EIO `0x80010005`), or as the savedata utility's access
-     error for its requests, never a panic.
+     loses only what the game had not written.
+   - **A live stick** (review). A change to the folder made outside the core while it has the
+     folder set, whether by the app, the Files app or a sync, never crashes the core and never
+     makes it write outside the folder. The game sees either the old or the new contents of each
+     file, and a file it already has open may keep the old one. The game is guaranteed to see the
+     change only after the next reset (or a new create). A state load whose open files have gone
+     fails with `FB_ERR_STATE`.
+   - **Host errors** (review, item 4). The core maps each host error through Rust's
+     `io::ErrorKind` (and, for the few kinds that do not say, a per-OS table) onto this fixed
+     list, and never passes a host's own number through (errno values differ between Linux,
+     Darwin and the PSP's newlib; Windows has Win32 codes):
+
+     | Error | PSP code |
+     |---|---|
+     | ENOENT | `0x80010002` |
+     | EEXIST | `0x80010011` |
+     | ENOTDIR | `0x80010014` |
+     | EISDIR | `0x80010015` |
+     | ENOSPC | `0x8001001C` |
+     | EACCES | `0x8001000D` |
+     | ENOTEMPTY | `0x8001005A` |
+     | ENAMETOOLONG | `0x8001005B` (also any name component over FAT's 255 bytes, on every host) |
+     | anything else | EIO `0x80010005` |
+
+     A path that would leave the folder is EACCES. The savedata utility's requests give its own
+     access error instead. Never a panic.
    - **Free space** (review, item 5). `sceIoDevctl`'s free-space query and the savedata
      utility's size queries report **min(host free space, `MS_FREE_CAP` = 1 GiB =
      1,073,741,824 bytes)**, in 32 KiB clusters, on every platform (a stick of 1 GiB), so no old
@@ -174,7 +195,7 @@ predecodes into data, not code), is the engine on both apps. Speed on the A18 Pr
 **Not in v1.6:** the network (ad hoc, infrastructure), the camera, GPS and the other
 accessories; the second stick (PSP Go's); a UMD swap; the video/music utilities.
 
-Tests kumquat-ffi ships (`kumquat-ffi/tests/abi.rs`, no commercial ROMs, on Windows and on the
+Tests (`kumquat-ffi/tests/abi.rs` and the core's I/O tests, no commercial ROMs, on Windows and on the
 Linux CI leg, whose file system is case-sensitive):
 - the CORE-ABI v1.0 list with `hello.pbp` (picture, the golden and its `game_id`), the own test
   programs (audio pace from the sceAudio programs), state round trips, foreign states and states
@@ -187,6 +208,8 @@ Linux CI leg, whose file system is case-sensitive):
 - the stick: `set_memstick` before and after the first frame, no stick, `memstick_writes`
   counting a save made through `sceUtilitySavedata` and never going back, `DATA.BIN` written
   and `data.bin` opened, paths and symlinks that try to leave the folder, stray directories, the
-  free-space cap, a state reopening a file under a different folder;
+  free-space cap, a state reopening a file under a different folder; the same code for the same
+  failure on Windows and Linux (rmdir of a non-empty folder: `0x8001005A`); files changed, added
+  and deleted under a live stick between `run_frame` calls, then a reset that shows them;
 - `game_id`, `title` and `probe`, the snprintf convention and NULL outputs;
 - the iOS and Android builds in CI.
