@@ -217,16 +217,20 @@ pub const ILLEGAL_ALIGNMENT_SIZE: u32 = 0x800200E4;
 
 // File system errors: 0x80010000 | the POSIX errno (uofw errors.h, as above).
 pub const ERRNO_FILE_NOT_FOUND: u32 = 0x80010002;
+pub const ERRNO_IO: u32 = 0x80010005;
 pub const ERRNO_INVALID_FILE_DESCRIPTOR: u32 = 0x80010009;
 pub const ERRNO_NO_MEMORY: u32 = 0x8001000C;
+pub const ERRNO_PERMISSION: u32 = 0x8001000D;
 pub const ERRNO_FILE_ALREADY_EXISTS: u32 = 0x80010011;
 pub const ERRNO_DEVICE_NOT_FOUND: u32 = 0x80010013;
 pub const ERRNO_NOT_DIRECTORY: u32 = 0x80010014;
 pub const ERRNO_IS_DIRECTORY: u32 = 0x80010015;
 pub const ERRNO_INVALID_ARGUMENT: u32 = 0x80010016;
 pub const ERRNO_TOO_MANY_OPEN_SYSTEM_FILES: u32 = 0x80010018;
+pub const ERRNO_NO_SPACE: u32 = 0x8001001C;
 pub const ERRNO_READ_ONLY: u32 = 0x8001001E;
 pub const ERRNO_DIRECTORY_IS_NOT_EMPTY: u32 = 0x8001005A;
+pub const ERRNO_NAME_TOO_LONG: u32 = 0x8001005B;
 
 // Generic argument errors (uofw errors.h, as above).
 pub const NOT_SUPPORTED: u32 = 0x80000004;

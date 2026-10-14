@@ -127,6 +127,7 @@ impl Psp {
             return Err(format!("save state version {version}, this build reads {STATE_VERSION}"));
         }
         let mut new: Psp = bincode::deserialize(&data[8..]).map_err(|e| e.to_string())?;
+        new.kernel.io.reopen(self.kernel.io.ms_root.as_deref())?;
         new.cpu.set_cached(self.cpu.blocks.is_some());
         new.kernel.adopt_host(&mut self.kernel);
         new.mem.touch_all();

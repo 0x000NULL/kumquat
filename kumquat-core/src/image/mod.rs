@@ -1,6 +1,8 @@
 //! Game images: UMD images (`.iso`, `.cso`) as 2048-byte sector sources with an ISO 9660 file
 //! system, and `.pbp` packages (EBOOT.PBP: PARAM.SFO, icons and the executable).
 
+#[cfg(feature = "chd")]
+pub mod chd;
 pub mod cso;
 pub mod iso9660;
 pub mod pbp;

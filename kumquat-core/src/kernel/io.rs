@@ -36,10 +36,19 @@ pub enum Open {
         pos: u64,
         path: String,
     },
-    /// A memory stick file, and whether it was opened for writing.
+    /// A memory stick file: its path on the stick ("/PSP/SAVEDATA/..."), never the host's, and
+    /// whether it was opened for writing.
     Ms {
         file: fs::File,
-        path: PathBuf,
+        path: String,
+        write: bool,
+    },
+    /// A memory stick file from a save state, until [`Io::reopen`] opens it under the stick the
+    /// running machine has.
+    #[cfg(feature = "savestate")]
+    MsSaved {
+        path: String,
+        pos: u64,
         write: bool,
     },
     UmdDir {
@@ -53,13 +62,13 @@ pub enum Open {
     },
 }
 
-/// An open file in a save state: a memory stick file is its host path, position and mode,
-/// reopened (never created) when the state loads.
+/// An open file in a save state: a memory stick file is its path on the stick (relative to
+/// ms0:/, never a host path), position and mode, reopened (never created) when the state loads.
 #[cfg(feature = "savestate")]
 #[derive(serde::Serialize, serde::Deserialize)]
 enum OpenState {
     Umd { entry: Entry, pos: u64, path: String },
-    Ms { path: PathBuf, pos: u64, write: bool },
+    Ms { path: String, pos: u64, write: bool },
     UmdDir { entries: Vec<Entry>, next: usize },
     MsDir { entries: Vec<(String, bool, u64)>, next: usize },
 }
@@ -73,6 +82,7 @@ impl serde::Serialize for Open {
                 let pos = (&*file).stream_position().map_err(serde::ser::Error::custom)?;
                 OpenState::Ms { path: path.clone(), pos, write: *write }
             }
+            Open::MsSaved { path, pos, write } => OpenState::Ms { path: path.clone(), pos: *pos, write: *write },
             Open::UmdDir { entries, next } => OpenState::UmdDir { entries: entries.clone(), next: *next },
             Open::MsDir { entries, next } => OpenState::MsDir { entries: entries.clone(), next: *next },
         };
@@ -83,18 +93,9 @@ impl serde::Serialize for Open {
 #[cfg(feature = "savestate")]
 impl<'de> serde::Deserialize<'de> for Open {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Open, D::Error> {
-        use serde::de::Error;
         Ok(match OpenState::deserialize(d)? {
             OpenState::Umd { entry, pos, path } => Open::Umd { entry, pos, path },
-            OpenState::Ms { path, pos, write } => {
-                let mut file = fs::OpenOptions::new()
-                    .read(true)
-                    .write(write)
-                    .open(&path)
-                    .map_err(|e| D::Error::custom(format!("{}: {e}", path.display())))?;
-                file.seek(std::io::SeekFrom::Start(pos)).map_err(D::Error::custom)?;
-                Open::Ms { file, path, write }
-            }
+            OpenState::Ms { path, pos, write } => Open::MsSaved { path, pos, write },
             OpenState::UmdDir { entries, next } => Open::UmdDir { entries, next },
             OpenState::MsDir { entries, next } => Open::MsDir { entries, next },
         })
@@ -106,8 +107,15 @@ impl<'de> serde::Deserialize<'de> for Open {
 pub struct Io {
     #[cfg_attr(feature = "savestate", serde(skip))]
     pub umd: Option<Iso>,
-    /// The memory stick's root on the host (None: no memory stick inserted).
+    /// The memory stick's root on the host (None: no memory stick inserted). A host setting:
+    /// never in a state.
+    #[cfg_attr(feature = "savestate", serde(skip))]
     pub ms_root: Option<PathBuf>,
+    /// Successful writes to the stick (files written, created, truncated, renamed or removed,
+    /// directories made or removed, savedata requests that changed it). Host side: never in a
+    /// state, carried across a state load.
+    #[cfg_attr(feature = "savestate", serde(skip))]
+    pub ms_writes: u64,
     pub cwd: String,
     pub fds: BTreeMap<u32, Open>,
     /// Finished asynchronous operations' results, by fd, until WaitAsync/PollAsync takes them.
@@ -147,17 +155,151 @@ impl Io {
         }
     }
 
+    /// The host path of a memory stick path ("/PSP/SAVEDATA/X"), or None (no stick, or a path
+    /// that would leave it). See [`Io::ms_host`].
     pub(crate) fn ms_path(&self, rest: &str) -> Option<PathBuf> {
-        let mut p = self.ms_root.clone()?;
-        for part in rest.split('/').filter(|s| !s.is_empty()) {
+        self.ms_host(rest).ok()
+    }
+
+    /// Resolves a memory stick path to its host path, as the PSP's FAT would: `..` collapses
+    /// against the stick's root; each component matches an existing entry ignoring ASCII case
+    /// (of entries that differ only in case, the first in byte order wins), and a component that
+    /// matches none is taken as spelled, as is everything after it. The real location of the
+    /// part that exists (symlinks, junctions) must lie inside the stick's real location.
+    /// Errors: ERRNO_DEVICE_NOT_FOUND with no stick, ERRNO_PERMISSION for a path that leaves it,
+    /// ERRNO_INVALID_ARGUMENT for a name no FAT allows that a host would read specially,
+    /// ERRNO_NAME_TOO_LONG for a component over 255 bytes.
+    pub(crate) fn ms_host(&self, rest: &str) -> Result<PathBuf, u32> {
+        let root = self.ms_root.as_ref().ok_or(ERRNO_DEVICE_NOT_FOUND)?;
+        let root = fs::canonicalize(root).map_err(|_| ERRNO_DEVICE_NOT_FOUND)?;
+        let mut p = root.clone();
+        let mut exists = true;
+        for part in normalize(rest).split('/').filter(|s| !s.is_empty()) {
+            if part.contains([':', '\0']) {
+                return Err(ERRNO_INVALID_ARGUMENT);
+            }
+            // FAT's limit, the same on every host.
+            if part.len() > 255 {
+                return Err(ERRNO_NAME_TOO_LONG);
+            }
+            if exists {
+                match find_ci(&p, part) {
+                    Some(name) => {
+                        p.push(name);
+                        continue;
+                    }
+                    None => {
+                        // Every component so far exists: check where it really is.
+                        p = contained(&root, &p)?;
+                        exists = false;
+                    }
+                }
+            }
             p.push(part);
         }
-        Some(p)
+        if exists { contained(&root, &p) } else { Ok(p) }
+    }
+
+    /// After a state is read: opens its memory stick files under `root`, the stick the running
+    /// machine has (never created; one that has gone, or no stick, is an error).
+    #[cfg(feature = "savestate")]
+    pub fn reopen(&mut self, root: Option<&std::path::Path>) -> Result<(), String> {
+        let io = Io { ms_root: root.map(|r| r.to_path_buf()), ..Default::default() };
+        for o in self.fds.values_mut() {
+            if let Open::MsSaved { path, pos, write } = o {
+                let hp = io.ms_host(path).map_err(|e| format!("ms0:{path}: {e:#x}"))?;
+                let mut file = fs::OpenOptions::new().read(true).write(*write).open(&hp).map_err(|e| format!("ms0:{path}: {e}"))?;
+                file.seek(SeekFrom::Start(*pos)).map_err(|e| e.to_string())?;
+                *o = Open::Ms { file, path: std::mem::take(path), write: *write };
+            }
+        }
+        Ok(())
     }
 
     fn alloc_fd(&self) -> Option<u32> {
         (3..MAX_FDS as u32).find(|fd| !self.fds.contains_key(fd))
     }
+}
+
+/// The entry of host directory `dir` whose name equals `name` ignoring ASCII case; of several,
+/// the first in byte order. None if there is none (or `dir` cannot be listed).
+fn find_ci(dir: &std::path::Path, name: &str) -> Option<std::ffi::OsString> {
+    fs::read_dir(dir).ok()?.flatten().map(|e| e.file_name()).filter(|n| n.to_str().is_some_and(|s| s.eq_ignore_ascii_case(name))).min()
+}
+
+/// The real location of existing host path `p`, if it lies inside `root` (itself canonical).
+fn contained(root: &std::path::Path, p: &std::path::Path) -> Result<PathBuf, u32> {
+    let real = fs::canonicalize(p).map_err(|_| ERRNO_PERMISSION)?;
+    if real.starts_with(root) { Ok(real) } else { Err(ERRNO_PERMISSION) }
+}
+
+/// A host I/O error as the PSP's, through a fixed list (the host's own number never reaches the
+/// game: errno values differ between Linux, Darwin and the PSP's newlib, and Windows has Win32
+/// codes): ENOENT, EEXIST, ENOTDIR, EISDIR, ENOSPC, EACCES, ENOTEMPTY, ENAMETOOLONG, else EIO.
+pub(crate) fn host_error(e: &std::io::Error) -> u32 {
+    use std::io::ErrorKind as K;
+    match e.kind() {
+        K::NotFound => return ERRNO_FILE_NOT_FOUND,
+        K::AlreadyExists => return ERRNO_FILE_ALREADY_EXISTS,
+        K::PermissionDenied | K::ReadOnlyFilesystem => return ERRNO_PERMISSION,
+        K::StorageFull | K::QuotaExceeded | K::FileTooLarge => return ERRNO_NO_SPACE,
+        K::NotADirectory => return ERRNO_NOT_DIRECTORY,
+        K::IsADirectory => return ERRNO_IS_DIRECTORY,
+        K::DirectoryNotEmpty => return ERRNO_DIRECTORY_IS_NOT_EMPTY,
+        K::InvalidFilename => return ERRNO_NAME_TOO_LONG,
+        _ => {}
+    }
+    match e.raw_os_error() {
+        // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL / ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION.
+        #[cfg(windows)]
+        Some(112 | 39) => ERRNO_NO_SPACE,
+        #[cfg(windows)]
+        Some(5 | 32) => ERRNO_PERMISSION,
+        #[cfg(unix)]
+        Some(28) => ERRNO_NO_SPACE,
+        #[cfg(unix)]
+        Some(13 | 1) => ERRNO_PERMISSION,
+        _ => ERRNO_IO,
+    }
+}
+
+/// The stick's free space as games are told it: the host's, at most [`MS_FREE_CAP`] (1 GiB, so
+/// no game's 32-bit count of KB or clusters overflows); 1 GiB if the host cannot say.
+pub(crate) fn ms_free_bytes(root: &std::path::Path) -> u64 {
+    host_free(root).unwrap_or(MS_FREE_CAP).min(MS_FREE_CAP)
+}
+
+/// The most free space a stick reports, and its size: 1 GiB.
+pub const MS_FREE_CAP: u64 = 1 << 30;
+
+#[cfg(windows)]
+fn host_free(root: &std::path::Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(dir: *const u16, avail: *mut u64, total: *mut u64, free: *mut u64) -> i32;
+    }
+    let wide: Vec<u16> = root.as_os_str().encode_wide().chain([0]).collect();
+    let mut avail = 0u64;
+    // SAFETY: a NUL-terminated path and valid out-pointers (NULL ones are allowed).
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, std::ptr::null_mut(), std::ptr::null_mut()) };
+    (ok != 0).then_some(avail)
+}
+
+#[cfg(unix)]
+fn host_free(root: &std::path::Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(root.as_os_str().as_bytes()).ok()?;
+    // SAFETY: statvfs is plain data; a NUL-terminated path and a valid out-pointer.
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(path.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    Some(st.f_bavail as u64 * st.f_frsize as u64)
+}
+
+#[cfg(not(any(windows, unix)))]
+fn host_free(_: &std::path::Path) -> Option<u64> {
+    None
 }
 
 /// Collapses "." and ".." and repeated separators; always starts with "/".
@@ -260,9 +402,9 @@ fn sceIoOpen(c: &mut Ctx) {
                 }
             }
         }
-        Some(Dev::Ms(p)) => match io.ms_path(&p) {
-            None => Err(ERRNO_DEVICE_NOT_FOUND),
-            Some(hp) => {
+        Some(Dev::Ms(p)) => match io.ms_host(&p) {
+            Err(e) => Err(e),
+            Ok(hp) => {
                 let mut o = fs::OpenOptions::new();
                 o.read(flags & O_RDONLY != 0 || flags & O_WRONLY == 0)
                     .write(flags & O_WRONLY != 0)
@@ -278,10 +420,14 @@ fn sceIoOpen(c: &mut Ctx) {
                 if hp.is_dir() {
                     Err(ERRNO_IS_DIRECTORY)
                 } else {
+                    // Creating or truncating changes the stick.
+                    let changes = flags & O_WRONLY != 0 && (flags & O_TRUNC != 0 || flags & O_CREAT != 0 && !hp.exists());
                     match o.open(&hp) {
-                        Ok(file) => Ok(Open::Ms { file, path: hp, write: flags & O_WRONLY != 0 }),
-                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(ERRNO_FILE_ALREADY_EXISTS),
-                        Err(_) => Err(ERRNO_FILE_NOT_FOUND),
+                        Ok(file) => {
+                            io.ms_writes += changes as u64;
+                            Ok(Open::Ms { file, path: normalize(&p), write: flags & O_WRONLY != 0 })
+                        }
+                        Err(e) => Err(host_error(&e)),
                     }
                 }
             }
@@ -331,8 +477,11 @@ fn sceIoRead(c: &mut Ctx) {
             let mut done = 0;
             while done < size {
                 match file.read(&mut dst[done..size]) {
-                    Ok(0) | Err(_) => break,
+                    Ok(0) => break,
                     Ok(k) => done += k,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(e) if done == 0 => return c.ret(host_error(&e)),
+                    Err(_) => break,
                 }
             }
             done
@@ -351,9 +500,13 @@ fn sceIoWrite(c: &mut Ctx) {
         return c.ret(data.len() as u32);
     }
     match c.k.io.fds.get_mut(&fd) {
+        // Unbuffered: the bytes reach the OS before the call returns.
         Some(Open::Ms { file, .. }) => match file.write_all(&data) {
-            Ok(()) => c.ret(data.len() as u32),
-            Err(_) => c.ret(ERRNO_INVALID_ARGUMENT),
+            Ok(()) => {
+                c.k.io.ms_writes += 1;
+                c.ret(data.len() as u32)
+            }
+            Err(e) => c.ret(host_error(&e)),
         },
         Some(Open::Umd { .. }) => c.ret(ERRNO_READ_ONLY),
         _ => c.ret(ERRNO_INVALID_FILE_DESCRIPTOR),
@@ -381,7 +534,7 @@ fn seek(c: &mut Ctx, fd: u32, off: i64, whence: u32) -> Result<u64, u32> {
                 2 => SeekFrom::End(off),
                 _ => return Err(ERRNO_INVALID_ARGUMENT),
             };
-            file.seek(s).map_err(|_| ERRNO_INVALID_ARGUMENT)
+            file.seek(s).map_err(|e| if e.kind() == std::io::ErrorKind::InvalidInput { ERRNO_INVALID_ARGUMENT } else { host_error(&e) })
         }
         _ => Err(ERRNO_INVALID_FILE_DESCRIPTOR),
     }
@@ -418,20 +571,20 @@ fn sceIoDopen(c: &mut Ctx) {
             },
             None => Err(ERRNO_DEVICE_NOT_FOUND),
         },
-        Some(Dev::Ms(p)) => match io.ms_path(&p).map(fs::read_dir) {
-            Some(Ok(rd)) => {
+        Some(Dev::Ms(p)) => match io.ms_host(&p).map(fs::read_dir) {
+            Ok(Ok(rd)) => {
                 let mut entries: Vec<(String, bool, u64)> = rd
                     .filter_map(|e| e.ok())
                     .filter_map(|e| {
                         let m = e.metadata().ok()?;
-                        Some((e.file_name().to_string_lossy().into_owned(), m.is_dir(), m.len()))
+                        Some((e.file_name().into_string().ok()?, m.is_dir(), m.len()))
                     })
                     .collect();
                 entries.sort_by(|a, b| a.0.cmp(&b.0));
                 Ok(Open::MsDir { entries, next: 0 })
             }
-            Some(Err(_)) => Err(ERRNO_FILE_NOT_FOUND),
-            None => Err(ERRNO_DEVICE_NOT_FOUND),
+            Ok(Err(e)) => Err(host_error(&e)),
+            Err(e) => Err(e),
         },
     };
     match r {
@@ -542,16 +695,19 @@ fn sceIoChdir(c: &mut Ctx) {
     }
 }
 
-/// Runs `f` on the host path of a memory stick path; UMD paths are read-only.
-fn ms_op(c: &mut Ctx, path: &str, f: impl FnOnce(PathBuf) -> std::io::Result<()>, not_found: u32) {
+/// Runs `f`, a change, on the host path of a memory stick path, and counts it when it succeeds;
+/// UMD paths are read-only.
+fn ms_op(c: &mut Ctx, path: &str, f: impl FnOnce(PathBuf) -> std::io::Result<()>) {
     match c.k.io.resolve(path) {
-        Some(Dev::Ms(rest)) => match c.k.io.ms_path(&rest) {
-            Some(hp) => match f(hp) {
-                Ok(()) => c.ret(0),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => c.ret(ERRNO_FILE_ALREADY_EXISTS),
-                Err(_) => c.ret(not_found),
+        Some(Dev::Ms(rest)) => match c.k.io.ms_host(&rest) {
+            Ok(hp) => match f(hp) {
+                Ok(()) => {
+                    c.k.io.ms_writes += 1;
+                    c.ret(0)
+                }
+                Err(e) => c.ret(host_error(&e)),
             },
-            None => c.ret(ERRNO_DEVICE_NOT_FOUND),
+            Err(e) => c.ret(e),
         },
         Some(Dev::Umd(_)) => c.ret(ERRNO_READ_ONLY),
         None => c.ret(ERRNO_DEVICE_NOT_FOUND),
@@ -560,32 +716,34 @@ fn ms_op(c: &mut Ctx, path: &str, f: impl FnOnce(PathBuf) -> std::io::Result<()>
 
 fn sceIoMkdir(c: &mut Ctx) {
     let path = c.str_arg(0);
-    ms_op(c, &path, fs::create_dir, ERRNO_FILE_NOT_FOUND);
+    ms_op(c, &path, fs::create_dir);
 }
 
 fn sceIoRmdir(c: &mut Ctx) {
     let path = c.str_arg(0);
-    ms_op(c, &path, fs::remove_dir, ERRNO_FILE_NOT_FOUND);
+    ms_op(c, &path, fs::remove_dir);
 }
 
 fn sceIoRemove(c: &mut Ctx) {
     let path = c.str_arg(0);
-    ms_op(c, &path, fs::remove_file, ERRNO_FILE_NOT_FOUND);
+    ms_op(c, &path, fs::remove_file);
 }
 
 fn sceIoRename(c: &mut Ctx) {
     let (from, to) = (c.str_arg(0), c.str_arg(1));
     let target = match c.k.io.resolve(&to) {
-        Some(Dev::Ms(rest)) => c.k.io.ms_path(&rest),
-        _ => None,
+        Some(Dev::Ms(rest)) => c.k.io.ms_host(&rest),
+        _ => Err(ERRNO_INVALID_ARGUMENT),
     };
-    let Some(target) = target else { return c.ret(ERRNO_INVALID_ARGUMENT) };
-    ms_op(c, &from, move |p| fs::rename(p, target), ERRNO_FILE_NOT_FOUND);
+    match target {
+        Ok(target) => ms_op(c, &from, move |p| fs::rename(p, target)),
+        Err(e) => c.ret(e),
+    }
 }
 
-/// Device controls: none are implemented yet (each title's needs are logged by --trace-hle).
 /// Device controls. The memory-stick ones report the stick as present exactly when a host
-/// directory backs ms0: (and 1 GB with half free); the rest return 0 until a title needs them.
+/// directory backs ms0:, as 1 GiB with min(host free, 1 GiB) free; the rest return 0 until a
+/// title needs them.
 /// Command numbers as homebrew documents them for the pspsdk's sceIoDevctl.
 fn sceIoDevctl(c: &mut Ctx) {
     let dev = c.str_arg(0).to_ascii_lowercase();
@@ -623,9 +781,13 @@ fn sceIoDevctl(c: &mut Ctx) {
             if !inserted {
                 return c.ret(ERRNO_DEVICE_NOT_FOUND);
             }
+            let free = c.k.io.ms_root.as_deref().map_or(MS_FREE_CAP, ms_free_bytes);
+            let (cluster, sector) = (32_768u64, 512u64);
+            let total = (MS_FREE_CAP / cluster) as u32;
+            let free = (free / cluster) as u32;
             let p = if indata != 0 { c.mem.read32(indata) } else { 0 };
             if p != 0 {
-                for (i, v) in [32_768u32, 16_384, 16_384, 512, 64].iter().enumerate() {
+                for (i, v) in [total, free, free, sector as u32, (cluster / sector) as u32].iter().enumerate() {
                     c.mem.write32(p + 4 * i as u32, *v);
                 }
             }
@@ -780,7 +942,7 @@ pub fn read_fd_rest(c: &mut Ctx, fd: u32) -> Option<(String, Vec<u8>)> {
         Open::Ms { file, path, .. } => {
             let mut v = Vec::new();
             file.read_to_end(&mut v).ok()?;
-            Some((path.to_string_lossy().into_owned(), v))
+            Some((format!("ms0:{path}"), v))
         }
         _ => None,
     }
@@ -910,6 +1072,179 @@ fn sceIoSetAsyncCallback(c: &mut Ctx) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cpu::Cpu;
+    use crate::kernel::Kernel;
+
+    /// A kernel with a fresh stick folder (removed by `Stick`'s drop).
+    struct Stick {
+        k: Kernel,
+        cpu: Cpu,
+        mem: Memory,
+        dir: PathBuf,
+    }
+
+    impl Stick {
+        fn new(name: &str) -> Stick {
+            let dir = std::env::temp_dir().join(format!("kumquat-stick-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let mut k = Kernel::new();
+            k.io.ms_root = Some(dir.clone());
+            Stick { k, cpu: Cpu::default(), mem: Memory::new(), dir }
+        }
+
+        /// Calls `name` with string arguments (at 0x08900000, 0x08900400) then numbers.
+        fn call(&mut self, name: &str, strs: &[&str], nums: &[u32]) -> u32 {
+            let mut args = Vec::new();
+            for (i, s) in strs.iter().enumerate() {
+                let a = 0x0890_0000 + 0x400 * i as u32;
+                self.mem.write_cstr(a, s, 0x400);
+                args.push(a);
+            }
+            args.extend_from_slice(nums);
+            self.k.call(&mut self.cpu, &mut self.mem, name, &args)
+        }
+
+        fn write(&mut self, path: &str, data: &[u8]) -> u32 {
+            let fd = self.call("sceIoOpen", &[path], &[O_WRONLY | O_CREAT | O_TRUNC, 0o777]);
+            if fd & 0x8000_0000 != 0 {
+                return fd;
+            }
+            self.mem.write_bytes(0x0891_0000, data);
+            let n = self.call("sceIoWrite", &[], &[fd, 0x0891_0000, data.len() as u32]);
+            self.call("sceIoClose", &[], &[fd]);
+            n
+        }
+
+        fn read(&mut self, path: &str) -> Result<Vec<u8>, u32> {
+            let fd = self.call("sceIoOpen", &[path], &[O_RDONLY, 0]);
+            if fd & 0x8000_0000 != 0 {
+                return Err(fd);
+            }
+            let n = self.call("sceIoRead", &[], &[fd, 0x0892_0000, 0x1000]);
+            self.call("sceIoClose", &[], &[fd]);
+            Ok(self.mem.read_bytes(0x0892_0000, n as usize))
+        }
+    }
+
+    impl Drop for Stick {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// Is the host file system under `dir` case-sensitive?
+    fn case_sensitive(dir: &std::path::Path) -> bool {
+        let probe = dir.join("kq-case-probe");
+        fs::write(&probe, b"").unwrap();
+        let s = !dir.join("KQ-CASE-PROBE").exists();
+        fs::remove_file(probe).unwrap();
+        s
+    }
+
+    #[test]
+    fn stick_paths_ignore_case() {
+        let mut s = Stick::new("case");
+        assert_eq!(s.call("sceIoMkdir", &["ms0:/PSP"], &[0o777]), 0);
+        assert_eq!(s.call("sceIoMkdir", &["ms0:/psp/Game"], &[0o777]), 0);
+        assert_eq!(s.write("ms0:/PSP/GAME/DATA.BIN", b"kumquat"), 7);
+        // Created as spelled, under the existing directories' own names.
+        assert!(s.dir.join("PSP").join("Game").join("DATA.BIN").is_file());
+        assert_eq!(s.read("ms0:/psp/game/data.bin").unwrap(), b"kumquat");
+        assert_eq!(s.read("fatms0:/Psp/GAME/Data.Bin").unwrap(), b"kumquat");
+        // An existing directory is matched, not made again.
+        assert_eq!(s.call("sceIoMkdir", &["ms0:/PSP/GAME"], &[0o777]), ERRNO_FILE_ALREADY_EXISTS);
+        if case_sensitive(&s.dir) {
+            // Two host entries that differ only in case: the first in byte order wins.
+            fs::write(s.dir.join("PSP/Game/data.bin"), b"lower").unwrap();
+            assert_eq!(s.read("ms0:/PSP/GAME/Data.bin").unwrap(), b"kumquat", "DATA.BIN < data.bin");
+        }
+    }
+
+    #[test]
+    fn host_errors_map_to_fixed_psp_codes() {
+        let mut s = Stick::new("errors");
+        assert_eq!(s.call("sceIoMkdir", &["ms0:/FULL"], &[0o777]), 0);
+        assert_eq!(s.write("ms0:/FULL/A.BIN", b"a"), 1);
+        // The same on every host: never Linux's 39, Darwin's 66 or a Win32 code.
+        assert_eq!(s.call("sceIoRmdir", &["ms0:/full"], &[]), ERRNO_DIRECTORY_IS_NOT_EMPTY);
+        assert_eq!(s.call("sceIoRmdir", &["ms0:/NONE"], &[]), ERRNO_FILE_NOT_FOUND);
+        assert_eq!(s.read("ms0:/NONE/X.BIN"), Err(ERRNO_FILE_NOT_FOUND));
+        assert_eq!(s.call("sceIoMkdir", &["ms0:/FULL"], &[0o777]), ERRNO_FILE_ALREADY_EXISTS);
+        assert_eq!(s.call("sceIoOpen", &["ms0:/FULL"], &[O_RDONLY, 0]), ERRNO_IS_DIRECTORY);
+        let long = format!("ms0:/{}", "N".repeat(300));
+        assert_eq!(s.write(&long, b"x"), ERRNO_NAME_TOO_LONG);
+        assert_eq!(host_error(&std::io::Error::other("?")), ERRNO_IO);
+        assert_eq!(host_error(&std::io::ErrorKind::StorageFull.into()), ERRNO_NO_SPACE);
+        assert_eq!(host_error(&std::io::ErrorKind::PermissionDenied.into()), ERRNO_PERMISSION);
+    }
+
+    #[test]
+    fn stick_paths_stay_inside() {
+        let mut s = Stick::new("inside");
+        let outside = s.dir.with_file_name(format!("kumquat-stick-outside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&outside);
+        fs::create_dir_all(&outside).unwrap();
+        // ".." collapses against the stick's root.
+        assert_eq!(s.write("ms0:/../../ESCAPE.BIN", b"x"), 1);
+        assert!(s.dir.join("ESCAPE.BIN").is_file());
+        // A link out of the folder is refused (where the host lets a test make one).
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&outside, s.dir.join("LINK")).is_ok();
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_dir(&outside, s.dir.join("LINK")).is_ok();
+        if linked {
+            assert_eq!(s.write("ms0:/LINK/OUT.BIN", b"x"), ERRNO_PERMISSION);
+            assert_eq!(s.call("sceIoMkdir", &["ms0:/link/SUB"], &[0o777]), ERRNO_PERMISSION);
+            assert!(!outside.join("OUT.BIN").exists() && !outside.join("SUB").exists());
+        }
+        // A name a host would read as a stream or device part is refused.
+        assert_eq!(s.write("ms0:/A.BIN:stream", b"x"), ERRNO_INVALID_ARGUMENT);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn stick_writes_count_successes() {
+        let mut s = Stick::new("writes");
+        assert_eq!(s.k.io.ms_writes, 0);
+        s.read("ms0:/NONE.BIN").unwrap_err();
+        assert_eq!(s.call("sceIoRmdir", &["ms0:/NONE"], &[]), ERRNO_FILE_NOT_FOUND);
+        assert_eq!(s.k.io.ms_writes, 0, "failures and reads do not count");
+        s.call("sceIoMkdir", &["ms0:/D"], &[0o777]); // 1
+        s.write("ms0:/D/A.BIN", b"a"); // create + write: 3
+        s.read("ms0:/D/A.BIN").unwrap();
+        s.call("sceIoRename", &["ms0:/D/A.BIN", "ms0:/D/B.BIN"], &[]); // 4
+        s.call("sceIoRemove", &["ms0:/D/B.BIN"], &[]); // 5
+        assert_eq!(s.k.io.ms_writes, 5);
+    }
+
+    #[test]
+    fn stick_free_space_is_capped() {
+        let s = Stick::new("free");
+        let free = ms_free_bytes(&s.dir);
+        assert!(free <= MS_FREE_CAP && free > 0, "{free}");
+        assert_eq!(ms_free_bytes(&s.dir.join("does-not-exist")), MS_FREE_CAP);
+    }
+
+    #[test]
+    fn stick_changed_from_outside_never_breaks() {
+        let mut s = Stick::new("live");
+        s.write("ms0:/A.BIN", b"one");
+        let fd = s.call("sceIoOpen", &["ms0:/A.BIN"], &[O_RDONLY, 0]);
+        // The app (or a sync) changes, adds and deletes files while the game runs.
+        fs::write(s.dir.join("A.BIN"), b"two").unwrap();
+        fs::write(s.dir.join("NEW.BIN"), b"new").unwrap();
+        fs::create_dir(s.dir.join("NEWDIR")).unwrap();
+        let _ = fs::remove_file(s.dir.join("A.BIN"));
+        let n = s.call("sceIoRead", &[], &[fd, 0x0892_0000, 16]);
+        assert!(n == 0 || n == 3 || n & 0x8000_0000 != 0, "{n:#x}");
+        s.call("sceIoClose", &[], &[fd]);
+        assert_eq!(s.read("ms0:/new.bin").unwrap(), b"new");
+        assert_eq!(s.read("ms0:/A.BIN"), Err(ERRNO_FILE_NOT_FOUND));
+        let d = s.call("sceIoDopen", &["ms0:/"], &[]);
+        assert!(d < 0x8000_0000);
+        s.call("sceIoDclose", &[], &[d]);
+    }
 
     #[test]
     fn paths() {

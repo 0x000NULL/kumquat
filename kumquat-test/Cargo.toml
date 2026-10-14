@@ -15,14 +15,13 @@ name = "kumquat-test"
 path = "src/main.rs"
 
 [dependencies]
-kumquat-core = { path = "../kumquat-core", features = ["cso", "avc", "savestate"] }
+kumquat-core = { path = "../kumquat-core", features = ["cso", "avc", "savestate", "chd"] }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 png = "0.18"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
-chd = "0.3.4"
 
 [dev-dependencies]
 sha1_smol = "1"

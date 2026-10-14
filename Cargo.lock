@@ -847,6 +847,8 @@ name = "kumquat-core"
 version = "0.0.0"
 dependencies = [
  "bincode",
+ "chd",
+ "libc",
  "miniz_oxide 0.9.1",
  "rusty_h264-decoder",
  "serde",
@@ -887,7 +889,6 @@ name = "kumquat-test"
 version = "0.0.0"
 dependencies = [
  "anyhow",
- "chd",
  "clap",
  "kumquat-core",
  "png",

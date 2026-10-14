@@ -265,6 +265,7 @@ impl Kernel {
     pub fn adopt_host(&mut self, old: &mut Kernel) {
         self.io.umd = old.io.umd.take();
         self.io.ms_root = old.io.ms_root.clone();
+        self.io.ms_writes = old.io.ms_writes;
         self.nid_index = std::mem::take(&mut old.nid_index);
         self.trace = old.trace.take();
         self.echo_tty = old.echo_tty;

@@ -38,9 +38,13 @@ const SIZE_INFO: u32 = 1532;
 /// The files the utility writes beside the game's own.
 const SYSTEM_FILES: [&str; 5] = ["PARAM.SFO", "ICON0.PNG", "ICON1.PMF", "PIC1.PNG", "SND0.AT3"];
 
-/// The memory stick Kumquat reports: 32 KB clusters, 1 GB free.
+/// The memory stick's clusters: 32 KB.
 const CLUSTER: u64 = 32768;
-const FREE_CLUSTERS: u64 = 32768;
+
+/// Free clusters as games are told: min(host free, 1 GiB) (io::ms_free_bytes).
+fn free_clusters(c: &Ctx) -> u64 {
+    c.k.io.ms_root.as_deref().map_or(super::io::MS_FREE_CAP, super::io::ms_free_bytes) / CLUSTER
+}
 
 // Results (uofw utility_savedata.h).
 const LOAD_NO_MS: u32 = 0x8011_0301;
@@ -71,9 +75,27 @@ fn cstr(c: &Ctx, a: u32, max: usize) -> String {
     c.mem.cstr(a, max)
 }
 
-/// The save directory of `game` + `save`, if a memory stick is in.
+/// The save directory of `game` + `save`, if a memory stick is in (resolved as every stick path
+/// is: case-insensitive, inside the stick).
 fn dir(c: &Ctx, game: &str, save: &str) -> Option<PathBuf> {
     c.k.io.ms_path(&format!("PSP/SAVEDATA/{game}{save}"))
+}
+
+/// A file of that save directory.
+fn file_in(c: &Ctx, game: &str, save: &str, file: &str) -> Option<PathBuf> {
+    c.k.io.ms_path(&format!("PSP/SAVEDATA/{game}{save}/{file}"))
+}
+
+/// Reads a file of a save directory.
+fn read_in(c: &Ctx, game: &str, save: &str, file: &str) -> Option<Vec<u8>> {
+    fs::read(file_in(c, game, save, file)?).ok()
+}
+
+/// Writes a file of a save directory (straight to the OS; counted when it succeeds).
+fn write_in(c: &mut Ctx, game: &str, save: &str, file: &str, data: &[u8]) -> bool {
+    let ok = file_in(c, game, save, file).is_some_and(|p| fs::write(p, data).is_ok());
+    c.k.io.ms_writes += ok as u64;
+    ok
 }
 
 /// The game's list of save names (20 bytes each, ended by an empty one).
@@ -130,16 +152,18 @@ pub fn request(c: &mut Ctx, p: u32) -> u32 {
 
 /// LOAD and READDATA: the data file into dataBuf, and the SFO and pictures the game asked for.
 fn load(c: &mut Ctx, p: u32, game: &str, save: &str, no_data: u32) -> u32 {
-    let Some(d) = dir(c, game, save).filter(|d| d.is_dir()) else { return no_data };
+    if !dir(c, game, save).is_some_and(|d| d.is_dir()) {
+        return no_data;
+    }
     let file = cstr(c, p + FILE_NAME, 13);
     let (buf, buf_size) = (c.mem.read32(p + DATA_BUF), c.mem.read32(p + DATA_BUF_SIZE));
     if !file.is_empty() && buf != 0 {
-        let Ok(data) = fs::read(d.join(&file)) else { return if no_data == LOAD_NO_DATA { no_data } else { RW_FILE_NOT_FOUND } };
+        let Some(data) = read_in(c, game, save, &file) else { return if no_data == LOAD_NO_DATA { no_data } else { RW_FILE_NOT_FOUND } };
         let n = data.len().min(buf_size as usize);
         c.mem.write_bytes(buf, &data[..n]);
         c.mem.write32(p + DATA_SIZE, data.len() as u32);
     }
-    if let Ok(b) = fs::read(d.join("PARAM.SFO"))
+    if let Some(b) = read_in(c, game, save, "PARAM.SFO")
         && let Ok(sfo) = Sfo::parse(&b)
     {
         for (key, off, max) in
@@ -156,7 +180,7 @@ fn load(c: &mut Ctx, p: u32, game: &str, save: &str, no_data: u32) -> u32 {
     for (off, name) in FILE_DATA {
         let (fb, fsize) = (c.mem.read32(p + off), c.mem.read32(p + off + 4));
         if fb != 0
-            && let Ok(data) = fs::read(d.join(name))
+            && let Some(data) = read_in(c, game, save, name)
         {
             let n = data.len().min(fsize as usize);
             c.mem.write_bytes(fb, &data[..n]);
@@ -169,13 +193,17 @@ fn load(c: &mut Ctx, p: u32, game: &str, save: &str, no_data: u32) -> u32 {
 /// SAVE and MAKEDATA: the directory, the data file, PARAM.SFO and the pictures.
 fn save_all(c: &mut Ctx, p: u32, game: &str, save: &str) -> u32 {
     let Some(d) = dir(c, game, save) else { return SAVE_NO_MS };
-    if fs::create_dir_all(&d).is_err() {
-        return SAVE_ACCESS_ERROR;
+    if !d.is_dir() {
+        if fs::create_dir_all(&d).is_err() {
+            return SAVE_ACCESS_ERROR;
+        }
+        c.k.io.ms_writes += 1;
     }
     let file = cstr(c, p + FILE_NAME, 13);
     if !file.is_empty() {
         let (buf, size) = (c.mem.read32(p + DATA_BUF), c.mem.read32(p + DATA_SIZE));
-        if fs::write(d.join(&file), c.mem.read_bytes(buf, size as usize)).is_err() {
+        let data = c.mem.read_bytes(buf, size as usize);
+        if !write_in(c, game, save, &file, &data) {
             return SAVE_ACCESS_ERROR;
         }
     }
@@ -190,13 +218,16 @@ fn save_all(c: &mut Ctx, p: u32, game: &str, save: &str) -> u32 {
             ("TITLE".into(), Value::Str(cstr(c, p + SFO_TITLE, 0x80))),
         ],
     };
-    if fs::write(d.join("PARAM.SFO"), sfo.build()).is_err() {
+    if !write_in(c, game, save, "PARAM.SFO", &sfo.build()) {
         return SAVE_ACCESS_ERROR;
     }
     for (off, name) in FILE_DATA {
         let (fb, size) = (c.mem.read32(p + off), c.mem.read32(p + off + 8));
-        if fb != 0 && size != 0 && fs::write(d.join(name), c.mem.read_bytes(fb, size as usize)).is_err() {
-            return SAVE_ACCESS_ERROR;
+        if fb != 0 && size != 0 {
+            let data = c.mem.read_bytes(fb, size as usize);
+            if !write_in(c, game, save, name, &data) {
+                return SAVE_ACCESS_ERROR;
+            }
         }
     }
     0
@@ -204,22 +235,29 @@ fn save_all(c: &mut Ctx, p: u32, game: &str, save: &str) -> u32 {
 
 /// WRITEDATA: the data file into an existing save.
 fn write_file(c: &mut Ctx, p: u32, game: &str, save: &str) -> u32 {
-    let Some(d) = dir(c, game, save).filter(|d| d.is_dir()) else { return RW_NO_DATA };
+    if !dir(c, game, save).is_some_and(|d| d.is_dir()) {
+        return RW_NO_DATA;
+    }
     let file = cstr(c, p + FILE_NAME, 13);
     let (buf, size) = (c.mem.read32(p + DATA_BUF), c.mem.read32(p + DATA_SIZE));
     if file.is_empty() {
         return 0;
     }
-    match fs::write(d.join(&file), c.mem.read_bytes(buf, size as usize)) {
-        Ok(()) => 0,
-        Err(_) => 0x8011_0325, // RW_ACCESS_ERROR
+    let data = c.mem.read_bytes(buf, size as usize);
+    if write_in(c, game, save, &file, &data) {
+        0
+    } else {
+        0x8011_0325 // RW_ACCESS_ERROR
     }
 }
 
 fn delete_dir(c: &mut Ctx, game: &str, save: &str) -> u32 {
     match dir(c, game, save).filter(|d| d.is_dir()) {
         Some(d) => match fs::remove_dir_all(d) {
-            Ok(()) => 0,
+            Ok(()) => {
+                c.k.io.ms_writes += 1;
+                0
+            }
             Err(_) => 0x8011_0345, // DELETE_ACCESS_ERROR
         },
         None => DELETE_NO_DATA,
@@ -227,11 +265,16 @@ fn delete_dir(c: &mut Ctx, game: &str, save: &str) -> u32 {
 }
 
 fn delete_file(c: &mut Ctx, p: u32, game: &str, save: &str) -> u32 {
-    let Some(d) = dir(c, game, save).filter(|d| d.is_dir()) else { return RW_NO_DATA };
+    if !dir(c, game, save).is_some_and(|d| d.is_dir()) {
+        return RW_NO_DATA;
+    }
     let file = cstr(c, p + FILE_NAME, 13);
-    match fs::remove_file(d.join(file)) {
-        Ok(()) => 0,
-        Err(_) => RW_FILE_NOT_FOUND,
+    match file_in(c, game, save, &file).map(fs::remove_file) {
+        Some(Ok(())) => {
+            c.k.io.ms_writes += 1;
+            0
+        }
+        _ => RW_FILE_NOT_FOUND,
     }
 }
 
@@ -261,9 +304,10 @@ fn sizes(c: &mut Ctx, p: u32, game: &str, save: &str) -> u32 {
     let free = c.mem.read32(p + MS_FREE);
     if free != 0 {
         // SceUtilitySavedataMsFreeInfo: clusterSize, freeClusters, freeSpaceKB, freeSpaceStr[8].
-        let kb = FREE_CLUSTERS * CLUSTER / 1024;
+        let clusters = free_clusters(c);
+        let kb = clusters * CLUSTER / 1024;
         c.mem.write32(free, CLUSTER as u32);
-        c.mem.write32(free + 4, FREE_CLUSTERS as u32);
+        c.mem.write32(free + 4, clusters as u32);
         c.mem.write32(free + 8, kb as u32);
         c.mem.write_cstr(free + 12, &kb_string(kb), 8);
     }
@@ -313,7 +357,8 @@ fn list(c: &mut Ctx, p: u32, game: &str) -> u32 {
             .and_then(|d| fs::read_dir(d).ok())
             .map(|r| r.flatten().filter(|e| e.path().is_dir()).filter_map(|e| e.file_name().into_string().ok()).collect())
             .unwrap_or_default();
-    names.retain(|n| n.starts_with(game));
+    // The stick ignores case; names that are not UTF-8 were skipped above.
+    names.retain(|n| n.get(..game.len()).is_some_and(|p| p.eq_ignore_ascii_case(game)));
     names.sort();
     let n = names.len().min(max as usize);
     for (i, name) in names.iter().take(n).enumerate() {
@@ -373,9 +418,10 @@ fn size_info(c: &mut Ctx, p: u32) -> u32 {
         }
     }
     let need_kb = clusters(sizes.into_iter()) * CLUSTER / 1024;
-    let free_kb = FREE_CLUSTERS * CLUSTER / 1024;
+    let clusters = free_clusters(c);
+    let free_kb = clusters * CLUSTER / 1024;
     c.mem.write32(info + 16, CLUSTER as u32);
-    c.mem.write32(info + 20, FREE_CLUSTERS as u32);
+    c.mem.write32(info + 20, clusters as u32);
     c.mem.write32(info + 24, free_kb as u32);
     c.mem.write_cstr(info + 28, &kb_string(free_kb), 8);
     c.mem.write32(info + 36, need_kb as u32);
@@ -397,6 +443,7 @@ mod tests {
     fn save_then_load() {
         let dir = std::env::temp_dir().join(format!("kumquat-savedata-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
         let (mut k, mut cpu, mut mem) = (Kernel::new(), Cpu::default(), Memory::new());
         k.io.ms_root = Some(dir.clone());
         let (p, buf) = (0x0880_0000, 0x0881_0000);
