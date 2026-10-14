@@ -15,7 +15,7 @@ above all a **memory stick that is a directory**, not one save blob.
 ## 1. Mapping onto v1.0, v1.1 and v1.3
 
 `abi_minor()` returns **6** (the newest revision whose calls the core carries, Durian's and
-Starfruit's precedent). Until the freeze the v1.6 calls are not exported and it returns 1.
+Starfruit's precedent).
 Kumquat implements all of v1.0 and v1.1, none of v1.2 (one screen, no touch, no lid), none of
 v1.4 (a game is one image), none of v1.5 (no C buttons, paks or expansion), these v1.3 pieces:
 - the `FbFile` type, with **v1.3's disc rules** (the callbacks stay valid until `destroy`: a UMD
