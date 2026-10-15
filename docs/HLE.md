@@ -27,8 +27,10 @@ name, so a test can poke a module in isolation.
 | sceKernelWaitThreadEnd(CB) | basic |
 | sceKernelDelayThread(CB), sceKernelSleepThread(CB), sceKernelWakeupThread | basic |
 | sceKernelCreateSema, DeleteSema, SignalSema, WaitSema(CB), PollSema, ReferSemaStatus | basic |
+| sceKernelCancelSema | basic: waiters wake with WAIT_CANCEL and are counted, the count resets (Crisis Core) |
 | sceKernelCreateLwMutex, DeleteLwMutex, LockLwMutex(CB), TryLockLwMutex, UnlockLwMutex | basic (hello) |
 | sceKernelGetSystemTimeLow, GetSystemTimeWide, GetSystemTime | done |
+| sceKernelSysClock2USec(Wide), USec2SysClock(Wide) | done (the clock counts microseconds; GTA: Liberty City Stories) |
 | sceKernelChangeCurrentThreadAttr | basic |
 | sceKernelCreateCallback, DeleteCallback, NotifyCallback, CancelCallback, GetCallbackCount, CheckCallback, ReferCallbackStatus | basic (Lumines' UMD callback) |
 
@@ -54,10 +56,10 @@ name, so a test can poke a module in isolation.
 
 | Function | Status |
 |---|---|
-| sceIoOpen, sceIoClose, sceIoRead, sceIoWrite, sceIoLseek, sceIoLseek32 | basic (stdout/stderr to the TTY: hello) |
+| sceIoOpen, sceIoClose, sceIoRead, sceIoWrite, sceIoLseek, sceIoLseek32 | basic (stdout/stderr to the TTY: hello). The bare `umd0:`/`umd1:` device is the disc as a block device, read and sought in 2048-byte sectors (Crisis Core); `disc0:/sce_lbn0x<lbn>_size0x<bytes>` opens a byte span by sector (GTA: Liberty City Stories). The memory stick per CORE-ABI v1.6: case-insensitive, contained paths, a fixed PSP error table |
 | sceIoDopen, sceIoDread, sceIoDclose, sceIoGetstat, sceIoChdir | basic |
 | sceIoMkdir, sceIoRmdir, sceIoRemove, sceIoRename | basic (memory stick only) |
-| sceIoDevctl | basic: memory stick inserted, its state (4 = ready, mscmhc0: 0x02025801), free space (1 GB, half free), the insert callback; others return 0 |
+| sceIoDevctl | basic: memory stick inserted, its state (4 = ready, mscmhc0: 0x02025801), free space (a 1 GiB stick, min(host free, 1 GiB) free), the insert callback; others return 0 |
 | sceIoIoctl | basic: UMD files' first sector, position, sector size, volume descriptor, seek (behaviour per uofw isofs) |
 | sceIoOpenAsync, CloseAsync, ReadAsync, WriteAsync, LseekAsync, Lseek32Async, IoctlAsync | basic: run at once; the result waits for Wait/Poll, the fd's callback is notified (Patapon). CloseAsync keeps the fd open (a callback can still be set on it) until its result is taken |
 | sceIoWaitAsync(CB), PollAsync, GetAsyncStat, SetAsyncCallback, ChangeAsyncPriority | basic |
@@ -110,7 +112,7 @@ from emulated time). In IoFileMgrForUser: sceIoAssign, stub (every device is mou
 
 | Function | Status |
 |---|---|
-| sceKernelLoadModule, LoadModuleByID | basic: the game's own modules load and link; Sony's system modules on the disc (sc_sascore, libatrac3plus, pspnet*, ...) and anything in flash0: are records only, their libraries HLE'd |
+| sceKernelLoadModule, LoadModuleByID | basic: the game's own modules load and link; Sony's system modules on the disc (sc_sascore, libatrac3plus, pspnet*, ...) and anything in flash0: are records only, their libraries HLE'd; so are encrypted (~PSP) modules whose header names a listed Sony module (`SYSTEM_MODULE_NAMES`: sceAudiocodec_Driver, sceATRAC3plus_Library, sceSAScore, sceVideocodec_Driver, sceMpegbase_Driver, sceMpeg_library), for paths that name no file |
 | sceKernelStartModule | basic: module_start in its own thread, the caller waits |
 | sceKernelStopModule, UnloadModule, SelfStopUnloadModule, StopUnloadSelfModule | basic: UnloadModule frees the module's memory block (Ratchet & Clank sizes each level's heap after unloading its front end) |
 | sceKernelGetModuleIdByAddress, GetModuleId, GetModuleIdList, QueryModuleInfo | basic |
@@ -244,6 +246,8 @@ ATRAC3 (codec 0x1001) decodes through `codec/atrac3.rs` and ATRAC3plus (0x1000) 
 | sceUtilityMsgDialogInitStart, GetStatus, Update, ShutdownStart, Abort | basic until M6: the default button at once; the message goes to --trace-hle |
 | sceUtilitySavedataInitStart, GetStatus, Update, ShutdownStart | basic until M6 (kernel/savedata.rs): requests run at once on ms0:/PSP/SAVEDATA/<game><save>/ (LOAD/SAVE and the LIST, AUTO, READ/WRITE/MAKE, DELETE/ERASE, SIZES, LIST, FILES and GETSIZE modes; list modes take the first fitting name; secure files kept plain); with no memory stick, each mode's NO_MEMSTICK result. Status 1, 2, 3 then 4, 0 |
 | scePowerSet/GetClockFrequency family | done (the CPU clock sets emulated speed) |
+| scePowerGetPllClockFrequencyInt | done: the larger of the CPU clock and twice the bus clock |
+| sceDmacMemcpy, sceDmacTryMemcpy (sceDmac) | done: copied at once (Crisis Core) |
 | scePower_EBD177D6 | done, as SetClockFrequency: Patapon calls it with (333, 333, 166) and (222, 222, 111), that call's (pll, cpu, bus) |
 | scePower battery, lock, tick, callbacks | stub |
 
