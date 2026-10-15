@@ -58,7 +58,7 @@ name, so a test can poke a module in isolation.
 
 | Function | Status |
 |---|---|
-| sceIoOpen, sceIoClose, sceIoRead, sceIoWrite, sceIoLseek, sceIoLseek32 | basic (stdout/stderr to the TTY: hello). The bare `umd0:`/`umd1:` device is the disc as a block device, read and sought in 2048-byte sectors (Crisis Core); `disc0:/sce_lbn0x<lbn>_size0x<bytes>` opens a byte span by sector (GTA: Liberty City Stories). The memory stick per CORE-ABI v1.6: case-insensitive, contained paths, a fixed PSP error table |
+| sceIoOpen, sceIoClose, sceIoRead, sceIoWrite, sceIoLseek, sceIoLseek32 | basic (stdout/stderr to the TTY: hello). The bare `umd0:`/`umd1:` device is the disc as a block device, read and sought in 2048-byte sectors (Crisis Core); `disc0:/sce_lbn0x<lbn>_size0x<bytes>` opens a byte span by sector (GTA: Liberty City Stories). The memory stick per CORE-ABI v1.6: case-insensitive, contained paths, a fixed PSP error table. A synchronous UMD sceIoRead blocks its thread for 100 us (a fixed cost, not the drive's rate) with its result set, so other threads run; the async forms complete at once (GTA: Liberty City Stories) |
 | sceIoDopen, sceIoDread, sceIoDclose, sceIoGetstat, sceIoChdir | basic |
 | sceIoMkdir, sceIoRmdir, sceIoRemove, sceIoRename | basic (memory stick only) |
 | sceIoDevctl | basic: memory stick inserted, its state (4 = ready, mscmhc0: 0x02025801), free space (a 1 GiB stick, min(host free, 1 GiB) free), the insert callback; others return 0 |

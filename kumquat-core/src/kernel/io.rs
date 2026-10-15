@@ -492,7 +492,24 @@ fn close_fd(c: &mut Ctx, fd: u32) {
     }
 }
 
+/// How long a synchronous UMD read blocks its thread, in microseconds: a fixed cost, not the
+/// drive's transfer rate (psdevwiki's 11 Mbps spec would put a 64 KB read at ~48 ms and moves
+/// every title's load timing). 1 ms already moves Ratchet & Clank's movie checkpoints.
+const UMD_READ_US: u64 = 100;
+
+/// A synchronous read from the UMD blocks its thread while the drive works, so other threads
+/// run meanwhile (GTA: Liberty City Stories' stream thread completes a request before the main
+/// thread has stored its handle when the read is instant). The async forms complete at once.
 fn sceIoRead(c: &mut Ctx) {
+    let umd = matches!(c.k.io.fds.get(&c.arg(0)), Some(Open::Umd { .. }));
+    read(c);
+    if umd && c.k.threads.current.is_some() {
+        let deadline = c.k.now + UMD_READ_US * 1_000_000;
+        super::thread::wait_until(c, super::thread::Wait::Io, Some(deadline), 0);
+    }
+}
+
+fn read(c: &mut Ctx) {
     let (fd, buf, size) = (c.arg(0), c.arg(1), c.arg(2) as usize);
     let Some(o) = c.k.io.fds.get_mut(&fd) else {
         return c.ret(if fd == STDIN { 0 } else { ERRNO_INVALID_FILE_DESCRIPTOR });
@@ -1038,7 +1055,7 @@ fn sceIoCloseAsync(c: &mut Ctx) {
 
 fn sceIoReadAsync(c: &mut Ctx) {
     let fd = c.arg(0);
-    async_op(c, fd, false, sceIoRead);
+    async_op(c, fd, false, read);
 }
 
 fn sceIoWriteAsync(c: &mut Ctx) {
@@ -1316,6 +1333,29 @@ mod tests {
         assert!(fd < 0x8000_0000, "{fd:#x}");
         assert_eq!(s.call("sceIoRead", &[], &[fd, 0x0893_0000, 0x100]), 0x10, "bytes, clipped to the span");
         assert_eq!(s.mem.read_bytes(0x0893_0000, 4), b"KQ01");
+    }
+
+    #[test]
+    fn a_umd_read_blocks_its_thread() {
+        use crate::kernel::thread::{Status, Wait};
+        let img = crate::image::iso9660::build(&[("A.BIN", b"KQ01")]);
+        let mut s = Stick::new("umdwait");
+        s.k.io.umd = Some(Iso::open(Box::new(crate::image::MemSource(img))).unwrap());
+        let t = s.call("sceKernelCreateThread", &["t"], &[0x0880_1000, 0x20, 0x1000, 0, 0]);
+        s.k.threads.current = Some(t);
+        let fd = s.call("sceIoOpen", &["disc0:/A.BIN"], &[O_RDONLY, 0]);
+        assert_eq!(s.call("sceIoRead", &[], &[fd, 0x0892_0000, 0x100]), 4, "v0 holds the count at once");
+        let th = s.k.threads.get(t).unwrap();
+        assert_eq!((th.status, th.wait.clone()), (Status::Waiting, Wait::Io));
+        let now = s.k.now;
+        s.k.threads.wake_timeouts(now + UMD_READ_US * 1_000_000, &mut s.mem);
+        assert_eq!(s.k.threads.get(t).unwrap().status, Status::Ready);
+        // The async form completes at once.
+        s.call("sceIoLseek32", &[], &[fd, 0, 0]);
+        s.k.threads.current = Some(t);
+        s.k.threads.get_mut(t).unwrap().status = Status::Running;
+        assert_eq!(s.call("sceIoReadAsync", &[], &[fd, 0x0892_0000, 0x100]), 0);
+        assert_ne!(s.k.threads.get(t).unwrap().status, Status::Waiting);
     }
 
     #[test]

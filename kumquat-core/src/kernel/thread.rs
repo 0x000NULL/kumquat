@@ -87,6 +87,8 @@ pub enum Wait {
     UmdStat(u32),
     /// An audio channel's previous buffer is still playing.
     Audio,
+    /// A synchronous UMD read: the drive is still transferring (v0 already holds the result).
+    Io,
     /// sceCtrlReadBuffer: the next sample, then up to `n` samples go to `buf` (inverted for
     /// ReadBufferNegative).
     Ctrl {
@@ -141,6 +143,7 @@ impl Wait {
             Wait::Vblank | Wait::Ctrl { .. } => 20,
             Wait::UmdStat(_) => 21,
             Wait::Audio => 22,
+            Wait::Io => 23,
             Wait::ModuleStart { .. } => 9,
         }
     }
@@ -325,7 +328,7 @@ impl Threads {
             .list
             .iter()
             .filter(|t| t.status == Status::Waiting && t.deadline.is_some_and(|d| d <= now))
-            .map(|t| (t.uid, matches!(t.wait, Wait::Delay | Wait::Audio), t.timeout_ptr))
+            .map(|t| (t.uid, matches!(t.wait, Wait::Delay | Wait::Audio | Wait::Io), t.timeout_ptr))
             .collect();
         for (uid, delay, ptr) in due {
             if delay {
