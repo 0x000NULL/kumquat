@@ -38,7 +38,7 @@ PACKAGE_FILES = ["README.md", "LICENSE", "QUICKSTART.md", "CHANGELOG.md"]
 # checkpoint, or a titles.rs test; docs/COMPAT.md has the detail).
 STATUS = {
     "lumines": ("in-game", "puzzle play from the menu; a save survives a restart"),
-    "patapon": ("menus", "New Game plays the intro movie; stops at the pact screen, which takes no input yet"),
+    "patapon": ("menus", "menus and the intro movie; stops at the pact screen"),
     "ridgeracer": ("menus", "the title screen; a driver profile is created and saved, then World Tours and machine selection"),
     "ratchet": ("in-game", "New Game's flight to Pokitaru, then Ratchet on the beach with the pause menu"),
 }
