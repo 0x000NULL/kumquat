@@ -86,3 +86,33 @@ shot = [
     { frame = 4000, name = "race-go", hash = "dfcce56fc537ecef" },
     { frame = 4300, name = "race", hash = "63006c5cdc096ef6" },
 ]
+
+[[title]]
+name = "gta"
+image = "Grand Theft Auto - Liberty City Stories (USA) (En,Fr,De,Es,It) (v1.05).chd"
+id = "ULUS10041"
+input = "gta.toml"
+ms = true
+# 2026-10-15, awaiting review: the Rockstar Leeds logo, the loading screen, the pause map (the
+# script's START), and Toni in Liberty City with the HUD.
+shot = [
+    { frame = 600, name = "logo-rockstar-leeds" },
+    { frame = 1700, name = "loading" },
+    { frame = 3600, name = "pause-map" },
+    { frame = 4000, name = "in-game" },
+]
+
+[[title]]
+name = "crisiscore"
+image = "Crisis Core - Final Fantasy VII (USA).chd"
+id = "ULUS10336"
+input = "crisiscore.toml"
+ms = true
+# 2026-10-15, awaiting review: the title screen, New Game's Normal / Hard Mode menu, Zack at the
+# station in real-time 3D, and the Shinra training room scene.
+shot = [
+    { frame = 5800, name = "title" },
+    { frame = 6080, name = "mode-menu" },
+    { frame = 19500, name = "in-engine" },
+    { frame = 20000, name = "training-room" },
+]

@@ -42,14 +42,14 @@ STATUS = {
     "ridgeracer": ("menus", "the title screen; a driver profile is created and saved, then World Tours and machine selection"),
     "ratchet": ("in-game", "New Game's flight to Pokitaru, then Ratchet on the beach with the pause menu"),
     "burnout": ("in-game", "a new profile saved and loaded after a restart, then the first World Tour race"),
+    "gta": ("in-game", "the intro movie, then Liberty City in-game"),
+    "crisiscore": ("in-game", "New Game, the opening movie, then the first in-engine scenes"),
 }
 
 # Titles docs/COMPAT.md lists with no compat.toml checkpoints: (image, DISC_ID, status, note).
 OTHERS = [
     ("Daxter (USA) (En,Fr,De,Es,It).chd", "UCUS98618", "nothing", "encrypted-only: cannot boot"),
     ("Tekken - Dark Resurrection (USA) (En,Fr,De,Es,It).chd", "ULUS10139", "nothing", "encrypted-only: cannot boot"),
-    ("Crisis Core - Final Fantasy VII (USA).chd", "ULUS10336", "in-game", "New Game, the opening movie, then the first in-engine scenes"),
-    ("Grand Theft Auto - Liberty City Stories (USA) (En,Fr,De,Es,It) (v1.05).chd", "ULUS10041", "in-game", "the intro movie, then Liberty City in-game"),
 ]
 
 

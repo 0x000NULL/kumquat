@@ -1,0 +1,16 @@
+# GTA: Liberty City Stories with a fresh memory stick: START every 300 frames from 1400 (past the
+# intro movie and the title) and X every 300 from 1550 (the menus), until 4000. It loads Liberty
+# City and is in-game by frame 4000 (Toni beside his car, the HUD).
+[[step]]
+at = 1400
+buttons = ["START"]
+frames = 4
+every = 300
+until = 4000
+
+[[step]]
+at = 1550
+buttons = ["CROSS"]
+frames = 4
+every = 300
+until = 4000
