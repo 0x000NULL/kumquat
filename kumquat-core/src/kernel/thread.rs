@@ -206,6 +206,10 @@ pub struct Thread {
     pub wakeups: u32,
     /// The thread waits in a *CB call: notified callbacks run on it.
     pub cb_wait: bool,
+    /// sceKernelSuspendThread: not scheduled until resumed (Status::Suspended when it would be
+    /// ready; a waiting thread keeps waiting and is reported as waiting and suspended).
+    #[cfg_attr(feature = "savestate", serde(default))]
+    pub suspended: bool,
     /// What a running callback interrupted, innermost last.
     pub saved: Vec<Saved>,
     /// HLE calls waiting for a guest function they called (call_guest), innermost last.
@@ -276,7 +280,7 @@ impl Threads {
     pub fn ready(&mut self, uid: u32) {
         let s = self.next_seq();
         if let Some(t) = self.get_mut(uid) {
-            t.status = Status::Ready;
+            t.status = if t.suspended { Status::Suspended } else { Status::Ready };
             t.wait = Wait::None;
             t.deadline = None;
             t.cb_wait = false;
@@ -633,6 +637,7 @@ pub fn create(c: &mut Ctx, name: &str, entry: u32, priority: u32, stack_size: u3
         exit_status: 0,
         wakeups: 0,
         cb_wait: false,
+        suspended: false,
         saved: Vec::new(),
         guest: Vec::new(),
     });
@@ -731,6 +736,10 @@ pub static THREADMAN: Library = Library {
         func!(sceKernelSleepThread, 0),
         func!(sceKernelSleepThreadCB, 0),
         func!(sceKernelWakeupThread, 1),
+        func!(sceKernelSuspendThread, 1),
+        func!(sceKernelResumeThread, 1),
+        func!(sceKernelReferThreadProfiler, 0),
+        func!(sceKernelReferGlobalProfiler, 0),
         func!(sceKernelCreateSema, 5),
         func!(sceKernelDeleteSema, 1),
         func!(sceKernelCancelSema, 3),
@@ -888,7 +897,8 @@ fn sceKernelReferThreadStatus(c: &mut Ctx) {
     b[4..4 + n.len().min(31)].copy_from_slice(&n[..n.len().min(31)]);
     let words = [
         (36, t.attr),
-        (40, t.status.bits()),
+        // A waiting thread that is also suspended: WAITSUSPEND (wait | suspend).
+        (40, t.status.bits() | if t.suspended && t.status == Status::Waiting { Status::Suspended.bits() } else { 0 }),
         (44, t.entry),
         (48, t.stack),
         (52, t.stack_size),
@@ -1064,6 +1074,55 @@ fn sceKernelWakeupThread(c: &mut Ctx) {
             c.ret(0);
         }
     }
+}
+
+/// Suspends a thread (pspthreadman.h): a ready one stops being scheduled; a waiting one keeps
+/// waiting and, when its wait ends, stays suspended until resumed. Not the calling thread (an
+/// illegal id, as uofw documents), not a dormant one, not one already suspended.
+fn sceKernelSuspendThread(c: &mut Ctx) {
+    let uid = c.arg(0);
+    if uid == 0 || Some(uid) == c.k.threads.current {
+        return c.ret(ILLEGAL_THID);
+    }
+    match c.k.threads.get_mut(uid) {
+        None => c.ret(UNKNOWN_THID),
+        Some(t) if matches!(t.status, Status::Dormant | Status::Dead) => c.ret(DORMANT),
+        Some(t) if t.suspended => c.ret(SUSPEND),
+        Some(t) => {
+            t.suspended = true;
+            if t.status == Status::Ready {
+                t.status = Status::Suspended;
+            }
+            c.ret(0);
+        }
+    }
+}
+
+/// Resumes a suspended thread: ready again (at the back of its priority), or, if it still
+/// waits, back to a plain wait.
+fn sceKernelResumeThread(c: &mut Ctx) {
+    let uid = c.arg(0);
+    match c.k.threads.get_mut(uid) {
+        None => c.ret(UNKNOWN_THID),
+        Some(t) if !t.suspended => c.ret(NOT_SUSPEND),
+        Some(t) => {
+            t.suspended = false;
+            if t.status == Status::Suspended {
+                c.k.threads.ready(uid);
+                c.k.resched = true;
+            }
+            c.ret(0);
+        }
+    }
+}
+
+/// The thread and global profiler registers (pspthreadman.h): there is no profiler, so NULL.
+fn sceKernelReferThreadProfiler(c: &mut Ctx) {
+    c.ret(0);
+}
+
+fn sceKernelReferGlobalProfiler(c: &mut Ctx) {
+    c.ret(0);
 }
 
 fn sema<'a>(c: &'a mut Ctx, uid: u32) -> Option<&'a mut Sema> {
@@ -1414,4 +1473,44 @@ fn sceKernelGetSystemTime(c: &mut Ctx) {
     c.mem.write32(p, v as u32);
     c.mem.write32(p + 4, (v >> 32) as u32);
     c.ret(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Status;
+    use crate::cpu::Cpu;
+    use crate::kernel::Kernel;
+    use crate::kernel::errors::*;
+    use crate::mem::Memory;
+
+    #[test]
+    fn suspend_and_resume() {
+        let (mut k, mut cpu, mut mem) = (Kernel::new(), Cpu::default(), Memory::new());
+        mem.write_cstr(0x0880_0000, "t", 8);
+        let mut thread = |prio| k.call(&mut cpu, &mut mem, "sceKernelCreateThread", &[0x0880_0000, 0x0880_1000, prio, 0x1000, 0, 0]);
+        let (a, b) = (thread(0x20), thread(0x20));
+        assert_eq!(k.call(&mut cpu, &mut mem, "sceKernelSuspendThread", &[b]), DORMANT);
+        k.call(&mut cpu, &mut mem, "sceKernelStartThread", &[b, 0, 0]);
+        k.threads.current = Some(a);
+        assert_eq!(k.call(&mut cpu, &mut mem, "sceKernelSuspendThread", &[a]), ILLEGAL_THID);
+        assert_eq!(k.call(&mut cpu, &mut mem, "sceKernelSuspendThread", &[0]), ILLEGAL_THID);
+        assert_eq!(k.call(&mut cpu, &mut mem, "sceKernelResumeThread", &[b]), NOT_SUSPEND);
+        assert_eq!(k.call(&mut cpu, &mut mem, "sceKernelSuspendThread", &[b]), 0);
+        assert_eq!(k.threads.get(b).unwrap().status, Status::Suspended);
+        assert_eq!(k.call(&mut cpu, &mut mem, "sceKernelSuspendThread", &[b]), SUSPEND);
+        assert_eq!(k.call(&mut cpu, &mut mem, "sceKernelResumeThread", &[b]), 0);
+        assert_eq!(k.threads.get(b).unwrap().status, Status::Ready);
+        // A waiting thread keeps waiting when suspended, and stays suspended when its wait ends.
+        let sema = k.call(&mut cpu, &mut mem, "sceKernelCreateSema", &[0x0880_0000, 0, 0, 1, 0]);
+        k.threads.current = Some(b);
+        k.call(&mut cpu, &mut mem, "sceKernelWaitSema", &[sema, 1, 0]);
+        assert_eq!(k.threads.get(b).unwrap().status, Status::Waiting);
+        k.threads.current = Some(a);
+        assert_eq!(k.call(&mut cpu, &mut mem, "sceKernelSuspendThread", &[b]), 0);
+        assert_eq!(k.threads.get(b).unwrap().status, Status::Waiting);
+        k.call(&mut cpu, &mut mem, "sceKernelSignalSema", &[sema, 1]);
+        assert_eq!(k.threads.get(b).unwrap().status, Status::Suspended);
+        assert_eq!(k.call(&mut cpu, &mut mem, "sceKernelResumeThread", &[b]), 0);
+        assert_eq!(k.threads.get(b).unwrap().status, Status::Ready);
+    }
 }

@@ -26,6 +26,8 @@ name, so a test can poke a module in isolation.
 | sceKernelRotateThreadReadyQueue, sceKernelReferThreadStatus, sceKernelGetThreadExitStatus | basic |
 | sceKernelWaitThreadEnd(CB) | basic |
 | sceKernelDelayThread(CB), sceKernelSleepThread(CB), sceKernelWakeupThread | basic |
+| sceKernelSuspendThread, sceKernelResumeThread | basic: a waiting thread keeps waiting and stays suspended when the wait ends (WAITSUSPEND) (GTA: Liberty City Stories) |
+| sceKernelReferThreadProfiler, sceKernelReferGlobalProfiler | stub: no profiler, NULL (GTA: Liberty City Stories) |
 | sceKernelCreateSema, DeleteSema, SignalSema, WaitSema(CB), PollSema, ReferSemaStatus | basic |
 | sceKernelCancelSema | basic: waiters wake with WAIT_CANCEL and are counted, the count resets (Crisis Core) |
 | sceKernelCreateLwMutex, DeleteLwMutex, LockLwMutex(CB), TryLockLwMutex, UnlockLwMutex | basic (hello) |
