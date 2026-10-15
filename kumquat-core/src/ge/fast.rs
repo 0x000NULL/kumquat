@@ -17,8 +17,8 @@
 //! goes on, so the result is the same whatever the thread count. Triangles are batched first
 //! when they can be (`batch.rs`), and the batch is drawn in bands the same way.
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use super::Ge;
 use super::raster::{Pipe, blend, fb_mask, fog, pack, stencil_op, test, tex_func, unpack};
@@ -33,8 +33,8 @@ use crate::mem::{Memory, VRAM_BASE, VRAM_SIZE};
 pub(super) struct Fast {
     tex: Option<Texture>,
     pub(super) linear: bool,
-    /// A mipmapped texture's levels, chosen per pixel.
-    mip: Option<Mip>,
+    /// A mipmapped texture's levels, chosen per pixel (shared: a batch keeps one per PRIM).
+    mip: Option<Arc<Mip>>,
     pub(super) lod_w: f32,
     /// The texture's bytes: the address and length of the slice the texels are read from.
     src: (u32, usize),
@@ -112,10 +112,28 @@ impl Ge {
             }
             let levels = levels.map(|l| (l, (l.addr as u64 - lo) as usize));
             // `linear` is unused: each pixel chooses its own filter.
-            let mip = Some(Mip { levels });
+            let mip = Some(Arc::new(Mip { levels }));
             return Some(Fast { tex: Some(*t), linear: false, mip, lod_w, src: (lo as u32, (hi - lo) as usize) });
         }
         Some(Fast { tex: Some(*t), linear: self.tex_linear(t), mip: None, lod_w, src: (t.addr, t.source_len()) })
+    }
+
+    /// `fast` for a triangle of the current PRIM: the PRIM's part (texture, mip levels, source)
+    /// is worked out once per state (`Batch::state`), the triangle's filter and eye distance
+    /// each time. Call it after the triangle has set its LOD.
+    pub(super) fn prim_fast(&mut self, p: &Pipe) -> Option<Fast> {
+        let state = self.batch.state();
+        if self.prim_fast.as_ref().is_none_or(|(s, _)| *s != state) {
+            self.prim_fast = Some((state, self.fast(p)));
+        }
+        let mut f = self.prim_fast.as_ref().and_then(|(_, f)| f.clone())?;
+        f.lod_w = self.lod_w;
+        if f.mip.is_none()
+            && let Some(t) = &f.tex
+        {
+            f.linear = self.tex_linear(t);
+        }
+        Some(f)
     }
 
     /// Texture::sample_lod's filter without mipmaps, at the primitive's LOD.
@@ -250,7 +268,7 @@ pub(super) fn draw(
     row: &Row,
     px: &impl Fn(i32) -> Px,
 ) -> u64 {
-    let m = f.mip.as_ref();
+    let m = f.mip.as_deref();
     match &f.tex {
         None => span::<UNTEXTURED, false>(row, None, None, 0.0, src, clut, fbuf, zbuf, px),
         Some(t) => {

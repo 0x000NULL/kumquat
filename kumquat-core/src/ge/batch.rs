@@ -71,6 +71,11 @@ impl Batch {
     pub(super) fn new_state(&mut self) {
         self.state += 1;
     }
+
+    /// The current primitive state's number.
+    pub(super) fn state(&self) -> u64 {
+        self.state
+    }
 }
 
 /// Byte ranges (offset, length) overlap.

@@ -218,6 +218,9 @@ pub struct Ge {
     /// Triangles queued for the pool (`batch.rs`); empty whenever `run` has returned.
     #[cfg_attr(feature = "savestate", serde(skip))]
     batch: batch::Batch,
+    /// The fast-path state of the current PRIM, by `Batch::state` (`Ge::prim_fast`).
+    #[cfg_attr(feature = "savestate", serde(skip))]
+    prim_fast: Option<(u64, Option<fast::Fast>)>,
     /// Commands lists may still run this frame (`FRAME_COMMANDS` at each frame's start).
     pub budget: u64,
     /// Lists cut short by the per-frame budget, and calls ended by a fetch from unmapped
@@ -318,6 +321,7 @@ impl Default for Ge {
             thread_min: 4096,
             pool: None,
             batch: batch::Batch::default(),
+            prim_fast: None,
             budget: FRAME_COMMANDS,
             capped: 0,
             unmapped_returns: 0,

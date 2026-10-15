@@ -61,6 +61,10 @@ pub(super) struct Pipe {
     pub dither: Option<[i32; 16]>,
     /// Face culling: keep triangles whose screen-space signed area (y down) has this sign.
     pub cull: Option<bool>,
+    /// The viewport (x scale, x centre, y scale, y centre, z scale, z centre) and the screen
+    /// offset (OFFSET_X, OFFSET_Y in pixels), read once for the primitive's vertices.
+    vp: [f32; 6],
+    off: [f32; 2],
 }
 
 /// A triangle set up to draw: its vertices (counter-clockwise), edges, attributes and LOD
@@ -143,6 +147,8 @@ impl Ge {
         if self.enabled(cmd::TEXTURE_ENABLE) && (4..=7).contains(&(self.reg(cmd::TEX_FORMAT) & 0xF)) {
             self.refresh_clut();
         }
+        // A new state: the batch's next triangle needs a new entry, and `prim_fast` a new value.
+        self.batch.new_state();
         let r = |c| self.reg(c);
         let en = |c| self.enabled(c);
         let clear = (r(cmd::CLEAR_MODE) & 1 != 0).then(|| (r(cmd::CLEAR_MODE) >> 8) & 7);
@@ -199,6 +205,8 @@ impl Ge {
                 let f = r(cmd::FOG_COLOR);
                 [f & 0xFF, (f >> 8) & 0xFF, (f >> 16) & 0xFF]
             }),
+            vp: [cmd::VP_XSCALE, cmd::VP_XCENTER, cmd::VP_YSCALE, cmd::VP_YCENTER, cmd::VP_ZSCALE, cmd::VP_ZCENTER].map(|c| self.regf(c)),
+            off: [cmd::OFFSET_X, cmd::OFFSET_Y].map(|c| (r(c) & 0xFFFF) as f32 / 16.0),
         }
     }
 
@@ -221,7 +229,6 @@ impl Ge {
             self.flush(mem);
         }
         let pipe = self.pipe(l.through);
-        self.batch.new_state();
         match prim {
             0 => verts.iter().for_each(|v| self.point(mem, &pipe, v)),
             1 => verts.as_chunks::<2>().0.iter().for_each(|[a, b]| self.line(mem, &pipe, a, b)),
@@ -251,14 +258,8 @@ impl Ge {
             (v.pos[0], v.pos[1], v.pos[2], 1.0)
         } else {
             let q = 1.0 / v.pos[3];
-            let ox = (self.reg(cmd::OFFSET_X) & 0xFFFF) as f32 / 16.0;
-            let oy = (self.reg(cmd::OFFSET_Y) & 0xFFFF) as f32 / 16.0;
-            (
-                v.pos[0] * q * self.regf(cmd::VP_XSCALE) + self.regf(cmd::VP_XCENTER) - ox,
-                v.pos[1] * q * self.regf(cmd::VP_YSCALE) + self.regf(cmd::VP_YCENTER) - oy,
-                v.pos[2] * q * self.regf(cmd::VP_ZSCALE) + self.regf(cmd::VP_ZCENTER),
-                q,
-            )
+            let ([xs, xc, ys, yc, zs, zc], [ox, oy]) = (pipe.vp, pipe.off);
+            (v.pos[0] * q * xs + xc - ox, v.pos[1] * q * ys + yc - oy, v.pos[2] * q * zs + zc, q)
         };
         // Texture coordinates to texels (3D mode's are normalised).
         let (u, vv) = match (pipe.through, tex) {
@@ -371,11 +372,13 @@ impl Ge {
             min_y,
             max_y,
         };
-        // Each edge test is monotonic in x (the same float operations on a growing x), so a
-        // row's covered pixels are one run. The spans below find its ends exactly; vertices
-        // far enough out to overflow the edge products take the plain scan.
-        let spans = !self.plain && v.iter().all(|p| p.x.abs() < 1e6 && p.y.abs() < 1e6);
-        let fast = if spans { self.fast(pipe) } else { None };
+        // Each edge test is monotonic in x (the same float operations on a growing x; far out
+        // the steps are coarse but never go back), so a row's covered pixels are one run. The
+        // spans below find its ends exactly. Near-plane triangles project vertices to ~1e9
+        // (Burnout's road); only vertices far enough out to overflow the edge products (about
+        // 1e19) take the plain scan, so the bound below leaves a wide margin.
+        let spans = !self.plain && v.iter().all(|p| p.x.abs() < 1e15 && p.y.abs() < 1e15);
+        let fast = if spans { self.prim_fast(pipe) } else { None };
         if let Some(f) = &fast
             && self.queue(mem, pipe, f, &tri)
         {
@@ -692,9 +695,12 @@ fn row_span(edges: &[(&Sv, &Sv); 3], pass: &impl Fn(usize, i32, f32) -> bool, mi
         let cross = a.x + (b.x - a.x) * (fy - a.y) / dy;
         let guess = (cross - 0.5).ceil();
         let mut x = if guess.is_nan() { min_x } else { guess.clamp(min_x as f32, max_x as f32) as i32 };
+        // The guess comes from the exact line, but far-out vertices quantise the edge test into
+        // coarse steps (Burnout's near-plane triangles: ~1e10 a pixel), so the boundary may be
+        // anywhere: from max_x the walk goes left, else in whichever direction it lies.
         if dy < 0.0 {
             // The first pixel that passes (max_x if none).
-            if x < max_x && pass(i, x, fy) {
+            if x == max_x || pass(i, x, fy) {
                 while x > min_x && pass(i, x - 1, fy) {
                     x -= 1;
                 }
@@ -706,7 +712,7 @@ fn row_span(edges: &[(&Sv, &Sv); 3], pass: &impl Fn(usize, i32, f32) -> bool, mi
             l = l.max(x);
         } else {
             // The first pixel that fails (max_x if none).
-            if x < max_x && !pass(i, x, fy) {
+            if x == max_x || !pass(i, x, fy) {
                 while x > min_x && !pass(i, x - 1, fy) {
                     x -= 1;
                 }
@@ -1079,8 +1085,8 @@ mod tests {
             r[cmd::DITH0 as usize + 2] = 0xF0E1;
         }
         let pipe = ge.pipe(false);
-        for _ in 0..800 {
-            let v = [0; 3].map(|_| {
+        for i in 0..800 {
+            let mut v = [0; 3].map(|_| {
                 let q = rng.f(0.05, 2.0);
                 let c = [0; 4].map(|_| rng.f(0.0, 255.0));
                 Sv {
@@ -1094,6 +1100,11 @@ mod tests {
                     fq: if fogged { rng.f(-0.3, 1.3) * q } else { q },
                 }
             });
+            if i % 25 == 0 {
+                // A vertex far out, as a near-plane triangle projects it.
+                v[0].x = rng.f(-3e9, 3e9);
+                v[0].y = rng.f(-3e8, 3e8);
+            }
             ge.raster_tri(&mut mem, &pipe, v, [255.0, 128.0, 64.0, 200.0]);
         }
         // Sprites (through mode) and clears.

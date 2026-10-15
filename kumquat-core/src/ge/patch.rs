@@ -161,7 +161,6 @@ impl Ge {
             self.flush(mem);
         }
         let mut pipe = self.pipe(false);
-        self.batch.new_state();
         // Patches ignore the triangle cull state.
         pipe.cull = None;
         let at = |u: usize, v: usize| grid[v * nu + u];
