@@ -157,9 +157,6 @@ impl Ge {
             }
         }
         self.prims += 1;
-        if self.clut_stale() {
-            self.flush(mem);
-        }
         let mut pipe = self.pipe(false);
         // Patches ignore the triangle cull state.
         pipe.cull = None;

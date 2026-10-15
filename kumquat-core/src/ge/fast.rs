@@ -138,8 +138,7 @@ impl Ge {
 
     /// Texture::sample_lod's filter without mipmaps, at the primitive's LOD.
     pub(super) fn tex_linear(&self, t: &Texture) -> bool {
-        let lod = t.lod(self.lod, self.lod_w);
-        if lod <= 0.0 { t.linear_mag } else { t.min_filter & 1 != 0 }
+        linear_at(t, self.lod, self.lod_w)
     }
 
     /// Draws pixels x0..x1 of row y, `px(x)` giving each one's attributes. Returns false, having
@@ -242,6 +241,22 @@ impl Ge {
         });
         self.pixels += total.load(Ordering::Relaxed);
         true
+    }
+}
+
+/// Texture::sample_lod's filter without mipmaps, at LOD `lod` and eye distance `lod_w`.
+pub(super) fn linear_at(t: &Texture, lod: f32, lod_w: f32) -> bool {
+    let lod = t.lod(lod, lod_w);
+    if lod <= 0.0 { t.linear_mag } else { t.min_filter & 1 != 0 }
+}
+
+impl Fast {
+    /// The filter and eye distance for a triangle set up with LOD `lod` and `lod_w`.
+    pub(super) fn for_triangle(&self, lod: f32, lod_w: f32) -> (bool, f32) {
+        match (&self.tex, &self.mip) {
+            (Some(t), None) => (linear_at(t, lod, lod_w), lod_w),
+            _ => (false, lod_w),
+        }
     }
 }
 

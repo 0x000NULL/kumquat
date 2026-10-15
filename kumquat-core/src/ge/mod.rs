@@ -261,14 +261,6 @@ impl Ge {
         self.pool.clone()
     }
 
-    /// True when the next primitive will decode the CLUT again (`refresh_clut`), so a batch
-    /// still reading the old one must be drawn first.
-    fn clut_stale(&self) -> bool {
-        self.enabled(cmd::TEXTURE_ENABLE)
-            && (4..=7).contains(&(self.reg(cmd::TEX_FORMAT) & 0xF))
-            && self.clut_rgba_fmt != self.reg(cmd::CLUT_FORMAT) & 3
-    }
-
     /// Brings the decoded CLUT up to date with CLUT_FORMAT (before a primitive samples it).
     fn refresh_clut(&mut self) {
         let fmt = self.reg(cmd::CLUT_FORMAT) & 3;
@@ -286,6 +278,8 @@ impl Ge {
             *e = texture::color8(fmt, c);
         }
         self.clut_rgba_fmt = fmt;
+        // A batch keeps the CLUT its triangles were queued with.
+        self.batch.clut_changed();
     }
 }
 

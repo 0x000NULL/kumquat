@@ -1,37 +1,53 @@
 //! Triangles batched for the worker pool. A frame of small triangles (Burnout's race: ~10k of
 //! ~70 pixels) is too fine to band one triangle at a time, so the fast path's triangles are
-//! queued and drawn together: each worker takes a band of rows and draws every queued triangle's
-//! rows in that band, in the order they were queued. Every pixel therefore sees the same
-//! fragments in the same order as on one thread, and the result is the same whatever the thread
-//! count (`fast_paths_match_the_plain_rasteriser` draws its scenes batched).
+//! queued and drawn together, in two phases on the pool. First each queued triangle is set up
+//! (`raster::setup`: area, culling, bounding box, LOD; a pure function, chunks of triangles on
+//! any thread). Then each worker takes a band of rows and draws every set-up triangle's rows in
+//! that band, in the order they were queued. Every pixel therefore sees the same fragments in
+//! the same order as on one thread, and the result is the same whatever the thread count
+//! (`fast_paths_match_the_plain_rasteriser` draws its scenes batched).
 //!
 //! A batch draws into one target: one colour buffer, and one depth buffer once a triangle uses
-//! depth, both regions of VRAM covering the rows from 0 to the lowest triangle's, and disjoint. A triangle joins only if it fits that target and its texture's bytes lie outside
-//! both regions (a texture drawn into earlier in the batch would read too early). Anything that
+//! depth, both regions of VRAM covering the rows from 0 to the lowest scissor bottom, and
+//! disjoint. A triangle joins only if its scissor fits that target and its texture's bytes lie
+//! outside both regions (a texture drawn into earlier in the batch would read too early). Anything that
 //! draws at once, or reads or writes memory the batch may touch, flushes it first: sprites,
-//! lines, points and triangles off the fast path, block transfers, a CLUT decoded again, and the
-//! end of every `Ge::run`, so nothing is pending when the CPU or the display looks.
+//! lines, points and triangles off the fast path, block transfers, and the end of every
+//! `Ge::run`, so nothing is pending when the CPU or the display looks. The decoded CLUT is not
+//! memory: the batch keeps a copy each time it changes (Burnout's race decodes it ~180 times a
+//! frame), and each entry draws with the one it was queued with.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::Ge;
 use super::fast::{Fast, Row, draw};
-use super::raster::{Pipe, Tri};
+use super::raster::{Pipe, Sv, Tri, setup};
 use crate::mem::{Memory, RAM_BASE, RAM_SIZE, SCRATCH_BASE, SCRATCH_SIZE, VRAM_BASE, VRAM_SIZE};
 
 /// Triangles queued at most before a flush (the batch's memory stays bounded).
 const MAX_JOBS: usize = 1 << 15;
 
-/// One PRIM's state: its pipe and fast-path state (texture, mip levels, source bytes).
+/// One PRIM's state: its pipe, fast-path state (texture, mip levels, source bytes) and decoded
+/// CLUT (an index into `Batch::cluts`).
 struct Entry {
     pipe: Pipe,
     fast: Fast,
+    clut: u32,
     /// The `Batch::state` it was made for.
     state: u64,
 }
 
-/// One queued triangle, with its entry and its own filter and eye distance.
+/// One queued triangle: its screen-space vertices, flat colour and entry, and the LOD an
+/// untextured triangle keeps (`Ge::lod` when it was queued).
+struct Raw {
+    v: [Sv; 3],
+    flat: [f32; 4],
+    entry: u32,
+    lod: f32,
+}
+
+/// A queued triangle set up, with its entry and its own filter and eye distance.
 struct Job {
     tri: Tri,
     entry: u32,
@@ -51,12 +67,18 @@ struct Target {
 #[derive(Default)]
 pub(super) struct Batch {
     entries: Vec<Entry>,
-    jobs: Vec<Job>,
+    jobs: Vec<Raw>,
+    /// The jobs set up (`None`: nothing drawn), kept for its room.
+    set: Vec<Option<Job>>,
     target: Option<Target>,
     /// The rows the target's regions cover, from 0.
     rows: usize,
     /// Moves on with each PRIM's new state; an entry is reused while it holds.
     state: u64,
+    /// The decoded CLUTs the entries draw with, and whether `Ge::clut_rgba` has changed since
+    /// the last was copied.
+    cluts: Vec<[[u8; 4]; 512]>,
+    clut_new: bool,
 }
 
 /// A clone is empty: batches are flushed at the end of every run, before a state is taken.
@@ -70,6 +92,11 @@ impl Batch {
     /// A new primitive state follows (its triangles need a new entry).
     pub(super) fn new_state(&mut self) {
         self.state += 1;
+    }
+
+    /// `Ge::clut_rgba` has been decoded again.
+    pub(super) fn clut_changed(&mut self) {
+        self.clut_new = true;
     }
 
     /// The current primitive state's number.
@@ -114,15 +141,19 @@ impl Target {
 }
 
 impl Ge {
-    /// Queues `tri`, drawn with `pipe` and `f`, if a batch can take it (flushing a batch with
-    /// another target first). Returns false when the caller must draw it now.
-    pub(super) fn queue(&mut self, mem: &mut Memory, pipe: &Pipe, f: &Fast, tri: &Tri) -> bool {
-        if self.threads <= 1 || self.plain || tri.min_x < 0 {
+    /// Queues the screen-space triangle `v` (flat colour `flat`), drawn with `pipe`, if a batch
+    /// can take it (flushing a batch with another target first). Returns false when the caller
+    /// must draw it now. Whatever of it is drawn lies inside the scissor, so the scissor stands
+    /// for it here.
+    pub(super) fn queue(&mut self, mem: &mut Memory, pipe: &Pipe, v: [Sv; 3], flat: [f32; 4]) -> bool {
+        if self.threads <= 1 || self.plain {
             return false;
         }
+        let Some(f) = self.prim_fast(pipe) else { return false };
         let zb_used = pipe.depth.is_some() || pipe.depth_write;
         let (fs, zs) = (pipe.fb_stride as usize, pipe.zb_stride as usize);
-        if tri.max_x as usize > fs || (zb_used && tri.max_x as usize > zs) {
+        let right = (pipe.clip[2] + 1) as usize;
+        if right > fs || (zb_used && right > zs) {
             return false;
         }
         let bpp = if pipe.fb_fmt == 3 { 4 } else { 2 };
@@ -139,7 +170,8 @@ impl Ge {
                 _ => Some(*t),
             }
         };
-        let (rows, src) = (tri.max_y as usize, f.src());
+        let (rows, src) = ((pipe.clip[3] + 1) as usize, f.src());
+        let raw = Raw { v, flat, entry: 0, lod: self.lod };
         // Into the batch as it is, its target and rows grown to take the triangle.
         if let Some(t) = self.batch.target
             && let Some(target) = joined(&t)
@@ -153,7 +185,7 @@ impl Ge {
             {
                 self.batch.target = Some(target);
                 self.batch.rows = rows;
-                self.push(pipe, f, tri);
+                self.push(pipe, f, raw);
                 return true;
             }
         }
@@ -164,18 +196,23 @@ impl Ge {
         }
         self.batch.target = Some(mine);
         self.batch.rows = rows;
-        self.push(pipe, f, tri);
+        self.push(pipe, f, raw);
         true
     }
 
-    /// Adds `tri` to the batch, with an entry for its state if it needs one.
-    fn push(&mut self, pipe: &Pipe, f: &Fast, tri: &Tri) {
+    /// Adds `raw` to the batch, with an entry for its state if it needs one.
+    fn push(&mut self, pipe: &Pipe, f: Fast, mut raw: Raw) {
         let b = &mut self.batch;
         if b.entries.last().is_none_or(|e| e.state != b.state) {
-            b.entries.push(Entry { pipe: pipe.clone(), fast: f.clone(), state: b.state });
+            if b.clut_new || b.cluts.is_empty() {
+                b.cluts.push(*self.clut_rgba);
+                b.clut_new = false;
+            }
+            let clut = (b.cluts.len() - 1) as u32;
+            b.entries.push(Entry { pipe: pipe.clone(), fast: f, clut, state: b.state });
         }
-        let entry = (b.entries.len() - 1) as u32;
-        b.jobs.push(Job { tri: tri.clone(), entry, linear: f.linear, lod_w: f.lod_w });
+        raw.entry = (b.entries.len() - 1) as u32;
+        b.jobs.push(raw);
     }
 
     /// Draws the batch, if any, on the worker pool, and empties it.
@@ -215,6 +252,29 @@ impl Ge {
                 }
             })
             .collect();
+        // Phase 1: every triangle set up, in chunks on the pool.
+        const CHUNK: usize = 256;
+        let entries = &b.entries;
+        b.set.clear();
+        b.set.resize_with(b.jobs.len(), || None);
+        {
+            let work = Mutex::new(b.jobs.chunks(CHUNK).zip(b.set.chunks_mut(CHUNK)));
+            pool.run(&|| {
+                loop {
+                    let Some((raws, out)) = work.lock().unwrap_or_else(|e| e.into_inner()).next() else {
+                        break;
+                    };
+                    for (r, o) in raws.iter().zip(out) {
+                        let e = &entries[r.entry as usize];
+                        *o = setup(&e.pipe, r.v, r.flat, r.lod).map(|s| {
+                            let (linear, lod_w) = e.fast.for_triangle(s.lod, s.lod_w);
+                            Job { tri: s.tri, entry: r.entry, linear, lod_w }
+                        });
+                    }
+                }
+            });
+        }
+        // Phase 2: the rows, in bands.
         let (fs, bpp) = (t.fs, t.bpp);
         let zs = t.zb.map_or(0, |(_, zs)| zs);
         // More bands than threads, so a slow core holds up the draw by at most one band.
@@ -222,8 +282,8 @@ impl Ge {
         let mut zchunks = zbuf.chunks_mut((band * zs * 2).max(1));
         let queue = Mutex::new(fbuf.chunks_mut(band * fs * bpp).enumerate().map(move |(k, fc)| (k, fc, zchunks.next().unwrap_or(&mut []))));
         let total = AtomicU64::new(0);
-        let clut = &*self.clut_rgba;
-        let (jobs, entries) = (&b.jobs, &b.entries);
+        let cluts = &b.cluts;
+        let jobs = &b.set;
         pool.run(&|| {
             loop {
                 let Some((k, fc, zc)) = queue.lock().unwrap_or_else(|e| e.into_inner()).next() else {
@@ -231,7 +291,7 @@ impl Ge {
                 };
                 let (ya, yb) = ((k * band) as i32, ((k + 1) * band).min(rows) as i32);
                 let mut n = 0;
-                for j in jobs {
+                for j in jobs.iter().flatten() {
                     if j.tri.max_y <= ya || j.tri.min_y >= yb {
                         continue;
                     }
@@ -247,6 +307,7 @@ impl Ge {
                         let fb = &mut fc[(o * fs + l as usize) * bpp..(o * fs + r as usize) * bpp];
                         let zb: &mut [u8] = if zb_used { &mut zc[(o * zs + l as usize) * 2..(o * zs + r as usize) * 2] } else { &mut [] };
                         let row = Row { p, y, x0: l, x1: r };
+                        let clut = &cluts[e.clut as usize];
                         n += draw(&e.fast, j.linear, j.lod_w, clut, srcs[j.entry as usize], fb, zb, &row, &|x| j.tri.px(x, fy));
                     }
                 }
@@ -256,7 +317,11 @@ impl Ge {
         self.pixels += total.load(Ordering::Relaxed);
         // Keep the vectors' room for the next batch.
         b.jobs.clear();
+        b.set.clear();
         b.entries.clear();
+        b.cluts.clear();
+        // The next batch starts with a copy of the CLUT as it is now.
+        b.clut_new = true;
         b.target = None;
         b.rows = 0;
         self.batch = b;

@@ -21,7 +21,7 @@ use crate::mem::{Memory, VRAM_BASE, VRAM_SIZE};
 /// A vertex in screen space: x, y pixels; z 0-65535; q = 1/w for perspective correction (u, v
 /// and colour are stored pre-multiplied by q).
 #[derive(Clone, Copy, Debug, Default)]
-struct Sv {
+pub(super) struct Sv {
     x: f32,
     y: f32,
     z: f32,
@@ -40,7 +40,7 @@ pub(super) struct Pipe {
     pub fb_fmt: u32,
     pub zb: u32,
     pub zb_stride: u32,
-    clip: [i32; 4],
+    pub clip: [i32; 4],
     pub min_z: f32,
     pub max_z: f32,
     pub through: bool,
@@ -75,14 +75,14 @@ pub(super) struct Tri {
     v: [Sv; 3],
     area: f32,
     /// The top-left rule, per edge (edge i is opposite vertex i).
-    bias: [bool; 3],
+    pub bias: [bool; 3],
     /// The attributes as rows of eight lanes, one per vertex (uq, vq, the colour, fog, z), and q
     /// apart: the per-pixel interpolation and divisions run lane-wise.
     attr: [[f32; 8]; 3],
     qs: [f32; 3],
     flat: Option<[f32; 4]>,
     /// Whether the LOD is per pixel (from the plane gradients of uq, vq and q), else `lod`.
-    per_pixel: bool,
+    pub per_pixel: bool,
     grads: [(f32, f32); 3],
     lod: f32,
     pub min_x: i32,
@@ -140,6 +140,86 @@ impl Tri {
         let (_, z, c, u, v, fog, q) = self.at(x, fy);
         Px { z, c, u, v, lod: self.lod_at(u, v, q), fog }
     }
+}
+
+/// What `setup` makes of a triangle: the triangle, and the LOD and eye distance (`Ge::lod`,
+/// `Ge::lod_w`) it sets when textured.
+pub(super) struct Setup {
+    pub tri: Tri,
+    pub lod: f32,
+    pub lod_w: f32,
+}
+
+/// Sets up the screen-space triangle `v` drawn with `pipe` (the flat colour `flat_color`), or
+/// `None` when none of it is drawn (no area, culled, outside the scissor). `lod` is the LOD an
+/// untextured triangle keeps. A pure function of its inputs, so a batch runs it on any thread.
+pub(super) fn setup(pipe: &Pipe, v: [Sv; 3], flat_color: [f32; 4], lod: f32) -> Option<Setup> {
+    let area = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y);
+    if area == 0.0 || !area.is_finite() {
+        return None;
+    }
+    if let Some(positive) = pipe.cull
+        && (area > 0.0) != positive
+    {
+        return None;
+    }
+    // Orient counter-clockwise (positive area) so one edge test fits both windings.
+    let v = if area < 0.0 { [v[0], v[2], v[1]] } else { v };
+    let area = area.abs();
+    let min_x = (v.iter().map(|p| p.x).fold(f32::INFINITY, f32::min) - 0.5).ceil().max(pipe.clip[0] as f32) as i32;
+    let max_x = (v.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max) - 0.5).ceil().min(pipe.clip[2] as f32 + 1.0) as i32;
+    let min_y = (v.iter().map(|p| p.y).fold(f32::INFINITY, f32::min) - 0.5).ceil().max(pipe.clip[1] as f32) as i32;
+    let max_y = (v.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max) - 0.5).ceil().min(pipe.clip[3] as f32 + 1.0) as i32;
+    if min_x >= max_x || min_y >= max_y {
+        return None;
+    }
+    // Edge i is opposite vertex i: e_i(p) > 0 inside. Top-left rule: a pixel on an edge
+    // counts only for top or left edges.
+    // With positive area (clockwise on a y-down screen) a left edge runs upward and the
+    // top edge runs left to right.
+    let top_left = |a: &Sv, b: &Sv| {
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        (dy == 0.0 && dx > 0.0) || dy < 0.0
+    };
+    let bias = [top_left(&v[1], &v[2]), top_left(&v[2], &v[0]), top_left(&v[0], &v[1])];
+    let (mut lod, mut lod_w) = (lod, 0.0);
+    if pipe.tex.is_some() {
+        // Level of detail, once per triangle: texel area over pixel area.
+        let uv = v.map(|p| (p.uq / p.q, p.vq / p.q));
+        let ta = ((uv[1].0 - uv[0].0) * (uv[2].1 - uv[0].1) - (uv[2].0 - uv[0].0) * (uv[1].1 - uv[0].1)).abs();
+        lod = if ta > 0.0 { 0.5 * (ta / area).log2() } else { 0.0 };
+        lod_w = 3.0 / (v[0].q + v[1].q + v[2].q);
+    }
+    // Mipmapped textures in auto mode choose their level per pixel, from the screen-space
+    // derivatives of the perspective-correct u and v: the plane gradients of uq, vq and q.
+    let per_pixel = pipe.tex.as_ref().is_some_and(|t| t.min_filter & 4 != 0 && t.max_level > 0 && t.level_mode == 0);
+    let grad = |f: &dyn Fn(&Sv) -> f32| {
+        // d(edge_i)/dx and /dy of the edge opposite vertex i, over the area.
+        let e = [(&v[1], &v[2]), (&v[2], &v[0]), (&v[0], &v[1])];
+        let (mut gx, mut gy) = (0.0, 0.0);
+        for (i, (a, b)) in e.iter().enumerate() {
+            gx += -(b.y - a.y) / area * f(&v[i]);
+            gy += (b.x - a.x) / area * f(&v[i]);
+        }
+        (gx, gy)
+    };
+    let grads = if per_pixel { [grad(&|p| p.uq), grad(&|p| p.vq), grad(&|p| p.q)] } else { Default::default() };
+    let tri = Tri {
+        v,
+        area,
+        bias,
+        attr: v.map(|p| [p.uq, p.vq, p.cq[0], p.cq[1], p.cq[2], p.cq[3], p.fq, p.z]),
+        qs: v.map(|p| p.q),
+        flat: pipe.flat.then_some(flat_color),
+        per_pixel,
+        grads,
+        lod,
+        min_x,
+        max_x,
+        min_y,
+        max_y,
+    };
+    Some(Setup { tri, lod, lod_w })
 }
 
 impl Ge {
@@ -224,10 +304,6 @@ impl Ge {
         } else {
             self.iaddr += count * [0, 1, 2, 4][l.index as usize];
         }
-        if self.clut_stale() {
-            // The batch reads the decoded CLUT as it is now.
-            self.flush(mem);
-        }
         let pipe = self.pipe(l.through);
         match prim {
             0 => verts.iter().for_each(|v| self.point(mem, &pipe, v)),
@@ -308,82 +384,25 @@ impl Ge {
     }
 
     fn raster_tri(&mut self, mem: &mut Memory, pipe: &Pipe, v: [Sv; 3], flat_color: [f32; 4]) {
-        let area = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y);
-        if area == 0.0 || !area.is_finite() {
-            return;
-        }
-        if let Some(positive) = pipe.cull
-            && (area > 0.0) != positive
-        {
-            return;
-        }
-        // Orient counter-clockwise (positive area) so one edge test fits both windings.
-        let v = if area < 0.0 { [v[0], v[2], v[1]] } else { v };
-        let area = area.abs();
-        let min_x = (v.iter().map(|p| p.x).fold(f32::INFINITY, f32::min) - 0.5).ceil().max(pipe.clip[0] as f32) as i32;
-        let max_x = (v.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max) - 0.5).ceil().min(pipe.clip[2] as f32 + 1.0) as i32;
-        let min_y = (v.iter().map(|p| p.y).fold(f32::INFINITY, f32::min) - 0.5).ceil().max(pipe.clip[1] as f32) as i32;
-        let max_y = (v.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max) - 0.5).ceil().min(pipe.clip[3] as f32 + 1.0) as i32;
-        if min_x >= max_x || min_y >= max_y {
-            return;
-        }
-        // Edge i is opposite vertex i: e_i(p) > 0 inside. Top-left rule: a pixel on an edge
-        // counts only for top or left edges.
-        // With positive area (clockwise on a y-down screen) a left edge runs upward and the
-        // top edge runs left to right.
-        let top_left = |a: &Sv, b: &Sv| {
-            let (dx, dy) = (b.x - a.x, b.y - a.y);
-            (dy == 0.0 && dx > 0.0) || dy < 0.0
-        };
-        let bias = [top_left(&v[1], &v[2]), top_left(&v[2], &v[0]), top_left(&v[0], &v[1])];
-        if pipe.tex.is_some() {
-            // Level of detail, once per triangle: texel area over pixel area.
-            let uv = v.map(|p| (p.uq / p.q, p.vq / p.q));
-            let ta = ((uv[1].0 - uv[0].0) * (uv[2].1 - uv[0].1) - (uv[2].0 - uv[0].0) * (uv[1].1 - uv[0].1)).abs();
-            self.lod = if ta > 0.0 { 0.5 * (ta / area).log2() } else { 0.0 };
-            self.lod_w = 3.0 / (v[0].q + v[1].q + v[2].q);
-        }
-        // Mipmapped textures in auto mode choose their level per pixel, from the screen-space
-        // derivatives of the perspective-correct u and v: the plane gradients of uq, vq and q.
-        let per_pixel = pipe.tex.as_ref().is_some_and(|t| t.min_filter & 4 != 0 && t.max_level > 0 && t.level_mode == 0);
-        let grad = |f: &dyn Fn(&Sv) -> f32| {
-            // d(edge_i)/dx and /dy of the edge opposite vertex i, over the area.
-            let e = [(&v[1], &v[2]), (&v[2], &v[0]), (&v[0], &v[1])];
-            let (mut gx, mut gy) = (0.0, 0.0);
-            for (i, (a, b)) in e.iter().enumerate() {
-                gx += -(b.y - a.y) / area * f(&v[i]);
-                gy += (b.x - a.x) / area * f(&v[i]);
-            }
-            (gx, gy)
-        };
-        let grads = if per_pixel { [grad(&|p| p.uq), grad(&|p| p.vq), grad(&|p| p.q)] } else { Default::default() };
-        let tri = Tri {
-            v,
-            area,
-            bias,
-            attr: v.map(|p| [p.uq, p.vq, p.cq[0], p.cq[1], p.cq[2], p.cq[3], p.fq, p.z]),
-            qs: v.map(|p| p.q),
-            flat: pipe.flat.then_some(flat_color),
-            per_pixel,
-            grads,
-            lod: self.lod,
-            min_x,
-            max_x,
-            min_y,
-            max_y,
-        };
         // Each edge test is monotonic in x (the same float operations on a growing x; far out
         // the steps are coarse but never go back), so a row's covered pixels are one run. The
         // spans below find its ends exactly. Near-plane triangles project vertices to ~1e9
         // (Burnout's road); only vertices far enough out to overflow the edge products (about
         // 1e19) take the plain scan, so the bound below leaves a wide margin.
         let spans = !self.plain && v.iter().all(|p| p.x.abs() < 1e15 && p.y.abs() < 1e15);
-        let fast = if spans { self.prim_fast(pipe) } else { None };
-        if let Some(f) = &fast
-            && self.queue(mem, pipe, f, &tri)
-        {
+        // Batched, it is set up (`setup`) and drawn on the pool.
+        if spans && self.queue(mem, pipe, v, flat_color) {
             return;
         }
+        let Some(s) = setup(pipe, v, flat_color, self.lod) else { return };
+        if pipe.tex.is_some() {
+            self.lod = s.lod;
+            self.lod_w = s.lod_w;
+        }
+        let tri = s.tri;
+        let (min_x, max_x, min_y, max_y) = (tri.min_x, tri.max_x, tri.min_y, tri.max_y);
+        let (bias, per_pixel) = (tri.bias, tri.per_pixel);
+        let fast = if spans { self.prim_fast(pipe) } else { None };
         // Drawn now: what the batch holds goes first.
         self.flush(mem);
         if let Some(f) = &fast
@@ -1084,8 +1103,16 @@ mod tests {
             r[cmd::DITH0 as usize] = 0x1234;
             r[cmd::DITH0 as usize + 2] = 0xF0E1;
         }
-        let pipe = ge.pipe(false);
+        let mut pipe = ge.pipe(false);
         for i in 0..800 {
+            if i == 400 && tex.is_some() {
+                // Another CLUT halfway: a batch must draw each triangle with its own.
+                for b in ge.clut.iter_mut() {
+                    *b = b.wrapping_mul(7).wrapping_add(77);
+                }
+                ge.clut_rgba_fmt = u32::MAX;
+                pipe = ge.pipe(false);
+            }
             let mut v = [0; 3].map(|_| {
                 let q = rng.f(0.05, 2.0);
                 let c = [0; 4].map(|_| rng.f(0.0, 255.0));
