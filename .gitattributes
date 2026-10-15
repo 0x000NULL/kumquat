@@ -7,3 +7,5 @@ tests/roms/bin/*.pbp binary
 *.ico binary
 *.bin binary
 *.pbp binary
+# Vendored crates keep their original bytes (vendor/README.md).
+vendor/** -text

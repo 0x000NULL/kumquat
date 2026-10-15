@@ -1391,8 +1391,6 @@ dependencies = [
 [[package]]
 name = "rusty_h264-decoder"
 version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0f4deb1a3a5e928cbaa1dff7db6bc46262c850aedeb75cb5aeab890494c18a5"
 dependencies = [
  "rusty_h264-common",
 ]

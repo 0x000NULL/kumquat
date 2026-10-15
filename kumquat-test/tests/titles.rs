@@ -73,6 +73,30 @@ fn ridge_racer_intro_movie_decodes() {
     assert!(lit * 100 > pic.len() / 4 * 5, "frame 1600 is nearly black: {lit} pixels lit");
 }
 
+/// Crisis Core's movies turn the loop filter off and end many slices in skipped macroblocks; the
+/// decoder left the last such span unreconstructed (vendor/README.md), a green bar (YCbCr all
+/// zero) along the bottom macroblock row. No frame of the first 1000 shows it.
+#[test]
+fn crisis_core_movie_has_no_green_bar() {
+    let Some(dir) = kumquat_test::roms_dir() else { return };
+    let path = dir.join("Crisis Core - Final Fantasy VII (USA).chd");
+    assert!(path.exists(), "KUMQUAT_ROMS is set but {} is missing", path.display());
+    let mut psp = kumquat_test::open(&path).unwrap();
+    let mut green = Vec::new();
+    for f in 1..=1000 {
+        psp.run_frame();
+        let pic = psp.picture();
+        let px = pic.as_chunks::<4>().0;
+        let w = px.len() / 272;
+        // The middle of the bottom row: the green of Y = Cb = Cr = 0 is (0, 135, 0).
+        let p = px[271 * w + w / 2];
+        if p[1] > 100 && p[0] < 40 && p[2] < 40 {
+            green.push(f);
+        }
+    }
+    assert!(green.is_empty(), "a green bottom row on {} frames, from frame {:?}", green.len(), green.first());
+}
+
 /// M5: Patapon's music (an ATRAC3 stream, codec/atrac3.rs) decodes and is heard. Behaviour only:
 /// with tests/inputs/patapon.toml the stream plays by frames 1800-2400 with no frame failing to
 /// decode, and the mix is loud (no SAS voice plays in that window: it is the music alone).

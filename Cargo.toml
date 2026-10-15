@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["kumquat-core", "kumquat-test", "kumquat-frontend", "kumquat-ffi"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.0.0"
@@ -27,3 +28,7 @@ lto = "fat"
 codegen-units = 1
 strip = true
 debug = false
+
+# The AVC decoder with a Kumquat patch (vendor/README.md).
+[patch.crates-io]
+rusty_h264-decoder = { path = "vendor/rusty_h264-decoder" }
