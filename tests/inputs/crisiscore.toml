@@ -2,7 +2,7 @@
 # (Zack, New Game / Load Game, up from about frame 5500), UP to New Game (the cursor starts on
 # Load Game, which with no save runs the save list and restarts the logos), X, X for Normal Mode.
 # The opening movie then plays (the title card by 8200) and the game is in-engine by frame 19000
-# (Zack at the station), with the Shinra training room scene at 20000. No checkpoints pinned yet.
+# (Zack at the station), with the Shinra training room scene at 20000 (tests/compat.toml).
 [[step]]
 at = 6000
 buttons = ["UP"]
