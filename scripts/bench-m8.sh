@@ -24,6 +24,7 @@ rows=(
   "2400|Patapon (USA).chd|patapon.toml|5d494e1211d41feb|Patapon: the title"
   "2000|Ridge Racer (USA) (En,Fr,De,Es,It).chd|ridgeracer.toml|4026347a103bb625|Ridge Racer: the title"
   "2700|Ratchet & Clank - Size Matters (USA) (En,Fr,De,Es,It).chd|ratchet.toml|5166d92303d7676a|Ratchet & Clank: the space flight to Pokitaru (in-engine 3D)|ms"
+  "4300|Burnout Legends (USA) (En,Fr,De,Es,It,Nl) (v1.00).chd|burnout.toml|63006c5cdc096ef6|Burnout Legends: the first World Tour race (after a new profile is saved)|ms"
 )
 
 fail=0

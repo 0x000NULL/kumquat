@@ -6,8 +6,9 @@ use std::path::Path;
 
 /// Boots `rom`, runs `before` frames under `script`, saves a state, runs `after` more frames
 /// recording each frame's hash; then loads the state into the same machine and into a new one
-/// and checks both replay those frames.
-fn round_trip(rom: &str, script: Option<&str>, before: u32, after: u32) {
+/// and checks both replay those frames. With `ms`, both machines share a fresh memory stick (a
+/// temporary directory), as a frontend keeps its stick across a restart.
+fn round_trip(rom: &str, script: Option<&str>, before: u32, after: u32, ms: bool) {
     let Some(dir) = kumquat_test::roms_dir() else { return };
     let path = dir.join(rom);
     assert!(path.exists(), "KUMQUAT_ROMS is set but {} is missing", path.display());
@@ -22,7 +23,16 @@ fn round_trip(rom: &str, script: Option<&str>, before: u32, after: u32) {
             })
             .collect()
     };
-    let mut psp = kumquat_test::open(&path).unwrap();
+    let stick = ms.then(|| std::env::temp_dir().join(format!("kumquat-state-{}-{}", std::process::id(), before)));
+    let open = || {
+        let mut psp = kumquat_test::open(&path).unwrap();
+        if let Some(stick) = &stick {
+            std::fs::create_dir_all(stick).unwrap();
+            psp.kernel.io.ms_root = Some(stick.clone());
+        }
+        psp
+    };
+    let mut psp = open();
     run(&mut psp, 0, before);
     let state = psp.save_state();
     let want = run(&mut psp, before, after);
@@ -31,20 +41,30 @@ fn round_trip(rom: &str, script: Option<&str>, before: u32, after: u32) {
     psp.load_state(&state).unwrap();
     assert_eq!(run(&mut psp, before, after), want, "{rom}: the same machine diverged after loading");
 
-    let mut fresh = kumquat_test::open(&path).unwrap();
+    let mut fresh = open();
     fresh.load_state(&state).unwrap();
-    assert_eq!(run(&mut fresh, before, after), want, "{rom}: a new machine diverged after loading");
+    let replay = run(&mut fresh, before, after);
+    if let Some(stick) = &stick {
+        std::fs::remove_dir_all(stick).ok();
+    }
+    assert_eq!(replay, want, "{rom}: a new machine diverged after loading");
     assert!(fresh.exit().is_none() && fresh.kernel.missing.is_empty());
 }
 
 #[test]
 fn lumines_state_round_trips() {
-    round_trip("Lumines - Puzzle Fusion (USA) (En,Ja).chd", Some("lumines.toml"), 1600, 400);
+    round_trip("Lumines - Puzzle Fusion (USA) (En,Ja).chd", Some("lumines.toml"), 1600, 400, false);
 }
 
 #[test]
 fn patapon_state_round_trips() {
-    round_trip("Patapon (USA).chd", Some("patapon.toml"), 900, 1200);
+    round_trip("Patapon (USA).chd", Some("patapon.toml"), 900, 1200, false);
+}
+
+/// The state is taken in Burnout's first race, after the profile is saved to the stick.
+#[test]
+fn burnout_state_round_trips() {
+    round_trip("Burnout Legends (USA) (En,Fr,De,Es,It,Nl) (v1.00).chd", Some("burnout.toml"), 4000, 400, true);
 }
 
 #[test]

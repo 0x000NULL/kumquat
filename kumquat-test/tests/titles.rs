@@ -352,3 +352,59 @@ fn ratchet_reaches_the_beach() {
     assert!(psp.kernel.missing.is_empty(), "missing NIDs: {:?}", psp.kernel.missing);
     assert_eq!(psp.kernel.ge.unmapped_returns, 0, "a display list called into unmapped memory");
 }
+
+/// M8 exit (Burnout Legends, replacing Patapon): the profile survives a restart. On a fresh stick,
+/// tests/inputs/burnout.toml makes a new profile and saves it to ULUS10025SAVE000. A second boot
+/// on that stick, START then X at the title, loads it (savedata mode 4) and goes on to the menus,
+/// while the same presses on an empty stick find no save and show another screen.
+#[test]
+fn burnout_profile_survives_a_restart() {
+    let Some(dir) = kumquat_test::roms_dir() else { return };
+    let path = dir.join("Burnout Legends (USA) (En,Fr,De,Es,It,Nl) (v1.00).chd");
+    assert!(path.exists(), "KUMQUAT_ROMS is set but {} is missing", path.display());
+    let script =
+        kumquat_test::InputScript::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/inputs/burnout.toml")).unwrap();
+    let tmp = std::env::temp_dir().join(format!("kumquat-burnout-save-{}", std::process::id()));
+    let (ms, empty) = (tmp.join("saved"), tmp.join("empty"));
+    std::fs::create_dir_all(&ms).unwrap();
+    std::fs::create_dir_all(&empty).unwrap();
+
+    let mut psp = kumquat_test::open(&path).unwrap();
+    psp.kernel.io.ms_root = Some(ms.clone());
+    for f in 1..=2600 {
+        psp.kernel.buttons = script.buttons(f - 1).unwrap();
+        psp.run_frame();
+    }
+    let save = ms.join("PSP/SAVEDATA/ULUS10025SAVE000");
+    let saved = ["PARAM.SFO", "DATA.BIN"].map(|n| save.join(n).is_file());
+
+    // The second boot: START at the title, then X.
+    let (start, cross) = (kumquat_test::button_bit("START").unwrap(), kumquat_test::button_bit("CROSS").unwrap());
+    let boot = |stick: &std::path::Path| {
+        let mut psp = kumquat_test::open(&path).unwrap();
+        psp.kernel.io.ms_root = Some(stick.to_path_buf());
+        psp.kernel.trace = Some(Vec::new());
+        for f in 1..=2300 {
+            psp.kernel.buttons = match f {
+                1851..=1854 => start,
+                2001..=2004 => cross,
+                _ => 0,
+            };
+            psp.run_frame();
+            if f % 100 == 0 {
+                psp.kernel.trace.as_mut().unwrap().retain(|l| l.contains("savedata mode"));
+            }
+        }
+        let loaded = psp.kernel.trace.take().unwrap().iter().any(|l| l.contains("savedata mode 4 ULUS10025SAVE000: 0x0"));
+        (psp, loaded)
+    };
+    let (again, loaded) = boot(&ms);
+    let (fresh, fresh_loaded) = boot(&empty);
+    std::fs::remove_dir_all(&tmp).ok();
+    assert!(psp.exit().is_none() && again.exit().is_none(), "Burnout stopped");
+    assert!(psp.kernel.missing.is_empty(), "missing NIDs: {:?}", psp.kernel.missing);
+    assert_eq!(saved, [true, true], "no profile saved (PARAM.SFO, DATA.BIN) in {}", save.display());
+    assert!(loaded, "the second boot did not load the profile");
+    assert!(!fresh_loaded, "an empty stick loaded a profile");
+    assert_ne!(kumquat_test::frame_hash(&again), kumquat_test::frame_hash(&fresh), "the saved stick shows the same screen as an empty one");
+}

@@ -1,0 +1,41 @@
+# Burnout Legends with a fresh memory stick (the v1.0 exit title replacing Patapon, 2026-10-14):
+# START at the title, DOWN to New Profile, X, X into the name keyboard (prefilled), UP to OK, X,
+# then X every 120 frames: save the profile (YES), World Tour, Compact class, the first event,
+# Select a Compact, and the race.
+
+[[step]]
+at = 1850
+buttons = ["START"]
+frames = 4
+
+[[step]]
+at = 2000
+buttons = ["DOWN"]
+frames = 4
+
+[[step]]
+at = 2060
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2150
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2330
+buttons = ["UP"]
+frames = 4
+
+[[step]]
+at = 2360
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 2700
+buttons = ["CROSS"]
+frames = 4
+every = 120
+until = 5400

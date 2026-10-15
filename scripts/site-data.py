@@ -41,6 +41,7 @@ STATUS = {
     "patapon": ("menus", "menus and the intro movie; stops at the pact screen"),
     "ridgeracer": ("menus", "the title screen; a driver profile is created and saved, then World Tours and machine selection"),
     "ratchet": ("in-game", "New Game's flight to Pokitaru, then Ratchet on the beach with the pause menu"),
+    "burnout": ("in-game", "a new profile saved and loaded after a restart, then the first World Tour race"),
 }
 
 # Titles docs/COMPAT.md lists with no compat.toml checkpoints: (image, DISC_ID, status, note).

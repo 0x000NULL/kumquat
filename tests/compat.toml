@@ -65,3 +65,24 @@ shot = [
     { frame = 1200, name = "movie-beach", hash = "762d3d961d15ccba" },
     { frame = 1550, name = "menu", hash = "17787945b06fec8b" },
 ]
+
+[[title]]
+name = "burnout"
+image = "Burnout Legends (USA) (En,Fr,De,Es,It,Nl) (v1.00).chd"
+id = "ULUS10025"
+input = "burnout.toml"
+ms = true
+# M8 (the exit title replacing Patapon; reviewed 2026-10-14, regression goldens; the logo is held:
+# its mirrored lettering is being checked): the intro movie, the title, a new profile (the
+# name keyboard, the save prompt), the menus, and the first World Tour race.
+shot = [
+    { frame = 900, name = "movie", hash = "181b810ffb487f58" },
+    { frame = 1200, name = "logo" },
+    { frame = 1500, name = "title", hash = "d34501a32a686a11" },
+    { frame = 2100, name = "profile-name", hash = "3c9b6f11f1310828" },
+    { frame = 2250, name = "profile-save", hash = "ee670cbf97a446c4" },
+    { frame = 2550, name = "menu", hash = "57d98fc00f4d48c5" },
+    { frame = 2800, name = "class", hash = "18b5db3af949b7f9" },
+    { frame = 4000, name = "race-go", hash = "dfcce56fc537ecef" },
+    { frame = 4300, name = "race", hash = "63006c5cdc096ef6" },
+]
