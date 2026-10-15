@@ -13,7 +13,8 @@
 //! (and why it stopped, on stderr) and writes the 480x272 picture; exit code 0, or 2 on an
 //! error. `--bench N [--input s.toml] [--ms dir] <image>` measures the core's speed in one line:
 //! `bench <title> frames=N fps=F speed=Sx worst=Wms worst60=Wms p50=.. p90=.. p99=.. p999=..
-//! hash=H` (the percentiles over frames 61..N).
+//! misses_q1=.. misses_q2=.. misses_q3=.. slack_q2=..ms hash=H` (the percentiles and the frame
+//! queue over frames 61..N; see `frame_queue`).
 //!
 //! Default keys: X=CROSS Z=CIRCLE S=TRIANGLE A=SQUARE Q=L W=R RShift=SELECT Enter=START
 //! arrows=D-pad. Esc pause; F5 save state; F7 load state; Tab fast forward; F11 full screen; F2
@@ -121,9 +122,30 @@ fn headless(cli: &Cli) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The frame queue (Starfruit's rule, 2026-10-13): emulation may run up to `q` frames
+/// ahead of display. From the measured frame costs c_i (i from 0), frame i is shown at
+/// P_i = (i + q) T with T = 1001/60 ms, starts at max(finish_(i-1), i T) and finishes at
+/// start_i + c_i; a miss is finish_i > P_i. Returns the misses and the smallest slack P_i -
+/// finish_i, in seconds.
+fn frame_queue(costs: &[f64], q: u32) -> (usize, f64) {
+    let t = 1.001 / 60.0;
+    let (mut finish, mut misses, mut slack) = (0f64, 0, f64::INFINITY);
+    for (i, c) in costs.iter().enumerate() {
+        finish = finish.max(i as f64 * t) + c;
+        let shown = (i as f64 + q as f64) * t;
+        if finish > shown {
+            misses += 1;
+        }
+        slack = slack.min(shown - finish);
+    }
+    (misses, if costs.is_empty() { 0.0 } else { slack })
+}
+
 /// `--bench N`: N frames unpaced, the picture taken every frame, then one line: title, frames,
 /// frames per second, speed against 60 Hz, the worst frame time (overall and after frame 60), the
-/// 50th, 90th, 99th and 99.9th percentile frame times after frame 60, and the frame hash.
+/// 50th, 90th, 99th and 99.9th percentile frame times after frame 60, the frame queue's misses
+/// at 1, 2 and 3 frames ahead and its smallest slack at 2 (`frame_queue`, frames 61..N), and the
+/// frame hash.
 fn bench(image: &Path, frames: u32, input: Option<&Path>, ms: Option<PathBuf>) -> Result<()> {
     let script = match input {
         Some(p) => kumquat_test::InputScript::load(p)?,
@@ -169,6 +191,7 @@ fn bench(image: &Path, frames: u32, input: Option<&Path>, ms: Option<PathBuf>) -
         last = now;
     }
     let dt = t0.elapsed().as_secs_f64();
+    let queue = [1, 2, 3].map(|q| frame_queue(&steady, q));
     if let Some((a, b)) = mips {
         eprintln!("frames {a}-{b}: {:.1} MIPS ({mips_i} instructions in {:.1}ms)", mips_i as f64 / mips_t / 1e6, mips_t * 1000.0);
         if let Some(c) = &psp.cpu.blocks {
@@ -190,7 +213,7 @@ fn bench(image: &Path, frames: u32, input: Option<&Path>, ms: Option<PathBuf>) -
     };
     let title = image.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     println!(
-        "bench {title:?} frames={frames} fps={:.1} speed={:.2}x worst={:.2}ms worst60={:.2}ms p50={:.2}ms p90={:.2}ms p99={:.2}ms p999={:.2}ms hash={:016x}",
+        "bench {title:?} frames={frames} fps={:.1} speed={:.2}x worst={:.2}ms worst60={:.2}ms p50={:.2}ms p90={:.2}ms p99={:.2}ms p999={:.2}ms misses_q1={} misses_q2={} misses_q3={} slack_q2={:.2}ms hash={:016x}",
         frames as f64 / dt,
         frames as f64 / dt / 60.0,
         worst * 1000.0,
@@ -199,6 +222,10 @@ fn bench(image: &Path, frames: u32, input: Option<&Path>, ms: Option<PathBuf>) -
         pct(0.9),
         pct(0.99),
         pct(0.999),
+        queue[0].0,
+        queue[1].0,
+        queue[2].0,
+        queue[1].1 * 1000.0,
         kumquat_test::frame_hash(&psp)
     );
     Ok(())
@@ -246,4 +273,25 @@ fn run(cli: &Cli) -> Result<()> {
     let size = video.windowed_size();
     app.shutdown(size);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::frame_queue;
+
+    #[test]
+    fn frame_queue_follows_the_recurrence() {
+        let t = 1.001 / 60.0;
+        // A 30 fps game: a heavy frame of 1.6 T, then a light one of 0.2 T.
+        let pairs: Vec<f64> = (0..100).flat_map(|_| [1.6 * t, 0.2 * t]).collect();
+        let (q1, _) = frame_queue(&pairs, 1);
+        let (q2, slack2) = frame_queue(&pairs, 2);
+        assert!(q1 > 0, "one frame ahead cannot absorb a 1.6 T frame");
+        assert_eq!(q2, 0);
+        // Steady state: the heavy frame i starts at i T and ends 1.6 T later, 0.4 T before (i + 2) T.
+        assert!((slack2 - 0.4 * t).abs() < 1e-9, "{slack2}");
+        // Everything heavy falls behind at any depth.
+        assert!(frame_queue(&[1.5 * t; 50], 3).0 > 0);
+        assert_eq!(frame_queue(&[], 2), (0, 0.0));
+    }
 }
