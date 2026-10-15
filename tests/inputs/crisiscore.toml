@@ -1,0 +1,19 @@
+# Crisis Core: Final Fantasy VII with a fresh memory stick: no input until the title screen
+# (Zack, New Game / Load Game, up from about frame 5500), UP to New Game (the cursor starts on
+# Load Game, which with no save runs the save list and restarts the logos), X, X for Normal Mode.
+# The opening movie then plays (the title card by 8200) and the game is in-engine by frame 18500
+# (Zack at the station), with the Shinra training room scene at 20000. No checkpoints pinned yet.
+[[step]]
+at = 6000
+buttons = ["UP"]
+frames = 4
+
+[[step]]
+at = 6040
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 6140
+buttons = ["CROSS"]
+frames = 4
