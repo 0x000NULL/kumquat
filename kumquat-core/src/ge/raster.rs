@@ -33,6 +33,7 @@ struct Sv {
 }
 
 /// The state a primitive draws with, read once from the registers.
+#[derive(Clone)]
 pub(super) struct Pipe {
     pub fb: u32,
     pub fb_stride: u32,
@@ -60,6 +61,81 @@ pub(super) struct Pipe {
     pub dither: Option<[i32; 16]>,
     /// Face culling: keep triangles whose screen-space signed area (y down) has this sign.
     pub cull: Option<bool>,
+}
+
+/// A triangle set up to draw: its vertices (counter-clockwise), edges, attributes and LOD
+/// gradients, and its bounding box. Its rows and pixels come out of it with the same arithmetic
+/// whether it is drawn at once or later from a batch (`batch.rs`).
+#[derive(Clone)]
+pub(super) struct Tri {
+    v: [Sv; 3],
+    area: f32,
+    /// The top-left rule, per edge (edge i is opposite vertex i).
+    bias: [bool; 3],
+    /// The attributes as rows of eight lanes, one per vertex (uq, vq, the colour, fog, z), and q
+    /// apart: the per-pixel interpolation and divisions run lane-wise.
+    attr: [[f32; 8]; 3],
+    qs: [f32; 3],
+    flat: Option<[f32; 4]>,
+    /// Whether the LOD is per pixel (from the plane gradients of uq, vq and q), else `lod`.
+    per_pixel: bool,
+    grads: [(f32, f32); 3],
+    lod: f32,
+    pub min_x: i32,
+    pub max_x: i32,
+    pub min_y: i32,
+    pub max_y: i32,
+}
+
+impl Tri {
+    /// Row y's covered run [l, r) within the bounding box, and the row's centre y.
+    #[inline]
+    pub(super) fn row(&self, y: i32) -> (i32, i32, f32) {
+        let fy = y as f32 + 0.5;
+        let v = &self.v;
+        let edges = [(&v[1], &v[2]), (&v[2], &v[0]), (&v[0], &v[1])];
+        let pass = |i: usize, x: i32, fy: f32| {
+            let w = edge(edges[i].0, edges[i].1, x as f32 + 0.5, fy);
+            !(w < 0.0 || (w == 0.0 && !self.bias[i]))
+        };
+        let (l, r) = row_span(&edges, &pass, self.min_x, self.max_x, fy);
+        (l, r, fy)
+    }
+
+    /// A pixel's edge values, then its depth, colour, u, v, fog and q.
+    #[inline(always)]
+    #[allow(clippy::type_complexity)]
+    pub(super) fn at(&self, x: i32, fy: f32) -> ([f32; 3], f32, [f32; 4], f32, f32, f32, f32) {
+        let (v, attr, qs) = (&self.v, &self.attr, &self.qs);
+        let fx = x as f32 + 0.5;
+        let w = [edge(&v[1], &v[2], fx, fy), edge(&v[2], &v[0], fx, fy), edge(&v[0], &v[1], fx, fy)];
+        let b = [w[0], w[1], w[2], 0.0].map(|e| e / self.area);
+        let n: [f32; 8] = std::array::from_fn(|k| b[0] * attr[0][k] + b[1] * attr[1][k] + b[2] * attr[2][k]);
+        let q = b[0] * qs[0] + b[1] * qs[1] + b[2] * qs[2];
+        let d: [f32; 8] = std::array::from_fn(|k| n[k] / q);
+        (w, n[7], self.flat.unwrap_or([d[2], d[3], d[4], d[5]]), d[0], d[1], d[6], q)
+    }
+
+    /// A pixel's level of detail: per pixel from u, v and q, or the triangle's.
+    #[inline(always)]
+    pub(super) fn lod_at(&self, u: f32, tv: f32, q: f32) -> f32 {
+        if !self.per_pixel {
+            return self.lod;
+        }
+        let [uqd, vqd, qd] = self.grads;
+        // d(A/Q) = (dA - (A/Q) dQ) / Q.
+        let (ux, uy) = ((uqd.0 - u * qd.0) / q, (uqd.1 - u * qd.1) / q);
+        let (vx, vy) = ((vqd.0 - tv * qd.0) / q, (vqd.1 - tv * qd.1) / q);
+        let rho2 = (ux * ux + vx * vx).max(uy * uy + vy * vy);
+        if rho2 > 0.0 { 0.5 * rho2.log2() } else { 0.0 }
+    }
+
+    /// A covered pixel's attributes for the fast path.
+    #[inline(always)]
+    pub(super) fn px(&self, x: i32, fy: f32) -> Px {
+        let (_, z, c, u, v, fog, q) = self.at(x, fy);
+        Px { z, c, u, v, lod: self.lod_at(u, v, q), fog }
+    }
 }
 
 impl Ge {
@@ -140,7 +216,12 @@ impl Ge {
         } else {
             self.iaddr += count * [0, 1, 2, 4][l.index as usize];
         }
+        if self.clut_stale() {
+            // The batch reads the decoded CLUT as it is now.
+            self.flush(mem);
+        }
         let pipe = self.pipe(l.through);
+        self.batch.new_state();
         match prim {
             0 => verts.iter().for_each(|v| self.point(mem, &pipe, v)),
             1 => verts.as_chunks::<2>().0.iter().for_each(|[a, b]| self.line(mem, &pipe, a, b)),
@@ -274,78 +355,55 @@ impl Ge {
             }
             (gx, gy)
         };
-        let (uqd, vqd, qd) = if per_pixel { (grad(&|p| p.uq), grad(&|p| p.vq), grad(&|p| p.q)) } else { Default::default() };
-        // A pixel's level of detail: per pixel from u, v and q, or the triangle's.
-        let tri_lod = self.lod;
-        let pixel_lod = |u: f32, tv: f32, q: f32| {
-            if !per_pixel {
-                return tri_lod;
-            }
-            // d(A/Q) = (dA - (A/Q) dQ) / Q.
-            let (ux, uy) = ((uqd.0 - u * qd.0) / q, (uqd.1 - u * qd.1) / q);
-            let (vx, vy) = ((vqd.0 - tv * qd.0) / q, (vqd.1 - tv * qd.1) / q);
-            let rho2 = (ux * ux + vx * vx).max(uy * uy + vy * vy);
-            if rho2 > 0.0 { 0.5 * rho2.log2() } else { 0.0 }
-        };
-        let flat = pipe.flat.then_some(flat_color);
-        // The attributes as rows of eight lanes, one per vertex (uq, vq, the colour, fog, z), and
-        // q apart: the per-pixel interpolation and divisions run lane-wise.
-        let attr = v.map(|p| [p.uq, p.vq, p.cq[0], p.cq[1], p.cq[2], p.cq[3], p.fq, p.z]);
-        let qs = v.map(|p| p.q);
-        let edges = [(&v[1], &v[2]), (&v[2], &v[0]), (&v[0], &v[1])];
-        let pass = |i: usize, x: i32, fy: f32| {
-            let w = edge(edges[i].0, edges[i].1, x as f32 + 0.5, fy);
-            !(w < 0.0 || (w == 0.0 && !bias[i]))
+        let grads = if per_pixel { [grad(&|p| p.uq), grad(&|p| p.vq), grad(&|p| p.q)] } else { Default::default() };
+        let tri = Tri {
+            v,
+            area,
+            bias,
+            attr: v.map(|p| [p.uq, p.vq, p.cq[0], p.cq[1], p.cq[2], p.cq[3], p.fq, p.z]),
+            qs: v.map(|p| p.q),
+            flat: pipe.flat.then_some(flat_color),
+            per_pixel,
+            grads,
+            lod: self.lod,
+            min_x,
+            max_x,
+            min_y,
+            max_y,
         };
         // Each edge test is monotonic in x (the same float operations on a growing x), so a
         // row's covered pixels are one run. The spans below find its ends exactly; vertices
         // far enough out to overflow the edge products take the plain scan.
         let spans = !self.plain && v.iter().all(|p| p.x.abs() < 1e6 && p.y.abs() < 1e6);
-        // A covered pixel's edge values, then its depth, colour, u, v, fog and q.
-        let at = |x: i32, fy: f32| {
-            let fx = x as f32 + 0.5;
-            let w = [edge(&v[1], &v[2], fx, fy), edge(&v[2], &v[0], fx, fy), edge(&v[0], &v[1], fx, fy)];
-            let b = [w[0], w[1], w[2], 0.0].map(|e| e / area);
-            let n: [f32; 8] = std::array::from_fn(|k| b[0] * attr[0][k] + b[1] * attr[1][k] + b[2] * attr[2][k]);
-            let q = b[0] * qs[0] + b[1] * qs[1] + b[2] * qs[2];
-            let d: [f32; 8] = std::array::from_fn(|k| n[k] / q);
-            (w, n[7], flat.unwrap_or([d[2], d[3], d[4], d[5]]), d[0], d[1], d[6], q)
-        };
         let fast = if spans { self.fast(pipe) } else { None };
         if let Some(f) = &fast
-            && self.fast_rows(
-                mem,
-                pipe,
-                f,
-                (min_y, max_y),
-                (min_x, max_x),
-                |y| {
-                    let fy = y as f32 + 0.5;
-                    let (l, r) = row_span(&edges, &pass, min_x, max_x, fy);
-                    (l, r, fy)
-                },
-                |&fy, x| {
-                    let (_, z, c, u, v, fog, q) = at(x, fy);
-                    Px { z, c, u, v, lod: pixel_lod(u, v, q), fog }
-                },
-            )
+            && self.queue(mem, pipe, f, &tri)
+        {
+            return;
+        }
+        // Drawn now: what the batch holds goes first.
+        self.flush(mem);
+        if let Some(f) = &fast
+            && self.fast_rows(mem, pipe, f, (min_y, max_y), (min_x, max_x), |y| tri.row(y), |&fy, x| tri.px(x, fy))
         {
             return;
         }
         for y in min_y..max_y {
             let fy = y as f32 + 0.5;
-            let (l, r) = if spans { row_span(&edges, &pass, min_x, max_x, fy) } else { (min_x, max_x) };
+            let (l, r) = if spans {
+                let (l, r, _) = tri.row(y);
+                (l, r)
+            } else {
+                (min_x, max_x)
+            };
             if let Some(f) = &fast
-                && self.fast_span(mem, pipe, f, y, l, r, |x| {
-                    let (_, z, c, u, v, fog, q) = at(x, fy);
-                    Px { z, c, u, v, lod: pixel_lod(u, v, q), fog }
-                })
+                && self.fast_span(mem, pipe, f, y, l, r, |x| tri.px(x, fy))
             {
                 continue;
             }
             let mut entered = false;
             for x in l..r {
-                let (w, z, color, u, tv, fog, q) = at(x, fy);
+                let (w, z, color, u, tv, fog, q) = tri.at(x, fy);
                 if !spans && (0..3).any(|i| w[i] < 0.0 || (w[i] == 0.0 && !bias[i])) {
                     // Past the run nothing more on this row is inside.
                     if entered {
@@ -355,7 +413,7 @@ impl Ge {
                 }
                 entered = true;
                 if per_pixel {
-                    self.lod = pixel_lod(u, tv, q);
+                    self.lod = tri.lod_at(u, tv, q);
                 }
                 self.fragment(mem, pipe, x, y, z, color, u, tv, fog);
             }
@@ -365,6 +423,7 @@ impl Ge {
     /// A sprite: the rectangle between two corners, with the second vertex's colour and depth
     /// and the texture coordinates spread linearly across it.
     fn sprite(&mut self, mem: &mut Memory, pipe: &Pipe, a: &ClipV, b: &ClipV) {
+        self.flush(mem);
         let (pa, pb) = (self.project(pipe, a, pipe.tex.as_ref()), self.project(pipe, b, pipe.tex.as_ref()));
         if let Some(flags) = pipe.clear
             && !self.plain
@@ -467,6 +526,7 @@ impl Ge {
     }
 
     pub(super) fn line(&mut self, mem: &mut Memory, pipe: &Pipe, a: &ClipV, b: &ClipV) {
+        self.flush(mem);
         let (pa, pb) = (self.project(pipe, a, pipe.tex.as_ref()), self.project(pipe, b, pipe.tex.as_ref()));
         self.lod = 0.0;
         let steps = (pb.x - pa.x).abs().max((pb.y - pa.y).abs()).ceil().max(1.0) as i32;
@@ -483,6 +543,7 @@ impl Ge {
     }
 
     pub(super) fn point(&mut self, mem: &mut Memory, pipe: &Pipe, a: &ClipV) {
+        self.flush(mem);
         let p = self.project(pipe, a, pipe.tex.as_ref());
         self.lod = 0.0;
         let (x, y) = (p.x.floor() as i32, p.y.floor() as i32);
@@ -1048,6 +1109,7 @@ mod tests {
             let (a, b) = (corner(&mut rng), corner(&mut rng));
             ge.sprite(&mut mem, &through, &a, &b);
         }
+        ge.flush(&mut mem);
         (mem.vram.clone(), ge.pixels)
     }
 

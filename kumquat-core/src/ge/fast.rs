@@ -14,7 +14,8 @@
 //! bands than threads, taken from a shared queue as threads come free, so slow cores take fewer.
 //! Bands are disjoint slices of VRAM (rows cannot overlap: every pixel's x is below both
 //! strides), each row is drawn exactly as on one thread, and the draw is over before the GE
-//! goes on, so the result is the same whatever the thread count.
+//! goes on, so the result is the same whatever the thread count. Triangles are batched first
+//! when they can be (`batch.rs`), and the batch is drawn in bands the same way.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -24,21 +25,33 @@ use super::raster::{Pipe, blend, fb_mask, fog, pack, stencil_op, test, tex_func,
 use super::texture::{ANY_FORMAT, Texture};
 use crate::mem::{Memory, VRAM_BASE, VRAM_SIZE};
 
-/// The fast path's state for one primitive: the texture, if any, and whether it filters
-/// linearly (fixed for the primitive, since without mipmaps only its LOD's sign matters).
+/// The fast path's state for one primitive: the texture, if any, whether it filters linearly
+/// (fixed for the primitive, since without mipmaps only its LOD's sign matters), and the
+/// primitive's eye distance for slope-mode LOD (`Ge::lod_w`). The last two are a triangle's own;
+/// a batch keeps them per triangle and the rest per PRIM.
+#[derive(Clone)]
 pub(super) struct Fast {
-    tex: Option<(Texture, bool)>,
+    tex: Option<Texture>,
+    pub(super) linear: bool,
     /// A mipmapped texture's levels, chosen per pixel.
     mip: Option<Mip>,
+    pub(super) lod_w: f32,
     /// The texture's bytes: the address and length of the slice the texels are read from.
     src: (u32, usize),
 }
 
 /// A mipmapped texture: each level (0..=max_level) with the offset of its first texel in the
-/// source slice, and the primitive's eye distance for slope mode (`Ge::lod_w`).
+/// source slice.
+#[derive(Clone)]
 pub(super) struct Mip {
     levels: [(Texture, usize); 8],
-    lod_w: f32,
+}
+
+impl Fast {
+    /// The texture's bytes (address, length), if the primitive is textured.
+    pub(super) fn src(&self) -> Option<(u32, usize)> {
+        self.tex.is_some().then_some(self.src)
+    }
 }
 
 /// One pixel's interpolated attributes: depth, colour, texture coordinates, the level of detail
@@ -64,12 +77,7 @@ fn vram_run(addr: u32, len: usize) -> Option<usize> {
 
 /// The texture's bytes (`src`, address and length; empty when untextured) and the colour and
 /// depth ranges of VRAM (offset, length) to draw into, all disjoint; `None` when they are not.
-fn buffers(
-    mem: &mut Memory,
-    src: Option<(u32, usize)>,
-    fb: (usize, usize),
-    zb: (usize, usize),
-) -> Option<(&[u8], &mut [u8], &mut [u8])> {
+fn buffers(mem: &mut Memory, src: Option<(u32, usize)>, fb: (usize, usize), zb: (usize, usize)) -> Option<(&[u8], &mut [u8], &mut [u8])> {
     match src {
         None => {
             let [f, z] = crate::mem::split_many(&mut mem.vram, [fb, zb])?;
@@ -89,7 +97,8 @@ impl Ge {
         if self.plain || p.clear.is_some() || p.logic.is_some() || p.color_test.is_some() {
             return None;
         }
-        let Some(t) = &p.tex else { return Some(Fast { tex: None, mip: None, src: (0, 0) }) };
+        let lod_w = self.lod_w;
+        let Some(t) = &p.tex else { return Some(Fast { tex: None, linear: false, mip: None, lod_w, src: (0, 0) }) };
         if t.format > 7 {
             return None;
         }
@@ -102,14 +111,17 @@ impl Ge {
                 return None;
             }
             let levels = levels.map(|l| (l, (l.addr as u64 - lo) as usize));
-            // The filter in `tex` is unused: each pixel chooses its own.
-            let mip = Some(Mip { levels, lod_w: self.lod_w });
-            return Some(Fast { tex: Some((*t, false)), mip, src: (lo as u32, (hi - lo) as usize) });
+            // `linear` is unused: each pixel chooses its own filter.
+            let mip = Some(Mip { levels });
+            return Some(Fast { tex: Some(*t), linear: false, mip, lod_w, src: (lo as u32, (hi - lo) as usize) });
         }
-        // Texture::sample_lod's choice without mipmaps.
+        Some(Fast { tex: Some(*t), linear: self.tex_linear(t), mip: None, lod_w, src: (t.addr, t.source_len()) })
+    }
+
+    /// Texture::sample_lod's filter without mipmaps, at the primitive's LOD.
+    pub(super) fn tex_linear(&self, t: &Texture) -> bool {
         let lod = t.lod(self.lod, self.lod_w);
-        let linear = if lod <= 0.0 { t.linear_mag } else { t.min_filter & 1 != 0 };
-        Some(Fast { tex: Some((*t, linear)), mip: None, src: (t.addr, t.source_len()) })
+        if lod <= 0.0 { t.linear_mag } else { t.min_filter & 1 != 0 }
     }
 
     /// Draws pixels x0..x1 of row y, `px(x)` giving each one's attributes. Returns false, having
@@ -133,10 +145,10 @@ impl Ge {
         } else {
             (0, 0)
         };
-        let Some((src, fbuf, zbuf)) = buffers(mem, f.tex.is_some().then_some(f.src), (fb, n * bpp), zb) else {
+        let Some((src, fbuf, zbuf)) = buffers(mem, f.src(), (fb, n * bpp), zb) else {
             return false;
         };
-        self.pixels += draw(f, &self.clut_rgba, src, fbuf, zbuf, &Row { p, y, x0, x1 }, &px);
+        self.pixels += draw(f, f.linear, f.lod_w, &self.clut_rgba, src, fbuf, zbuf, &Row { p, y, x0, x1 }, &px);
         true
     }
 
@@ -179,7 +191,7 @@ impl Ge {
         } else {
             (0, 0)
         };
-        let Some((src, fbuf, zbuf)) = buffers(mem, f.tex.is_some().then_some(f.src), (fb, n_rows * fs * bpp), zb) else {
+        let Some((src, fbuf, zbuf)) = buffers(mem, f.src(), (fb, n_rows * fs * bpp), zb) else {
             return false;
         };
         // More bands than threads, so a slow core holds up the draw by at most one band.
@@ -205,7 +217,7 @@ impl Ge {
                     }
                     let fb = &mut fc[(j * fs + l as usize) * bpp..(j * fs + r as usize) * bpp];
                     let zb: &mut [u8] = if zb_used { &mut zc[(j * zs + l as usize) * 2..(j * zs + r as usize) * 2] } else { &mut [] };
-                    n += draw(f, clut, src, fb, zb, &Row { p, y, x0: l, x1: r }, &|x| px(&ctx, x));
+                    n += draw(f, f.linear, f.lod_w, clut, src, fb, zb, &Row { p, y, x0: l, x1: r }, &|x| px(&ctx, x));
                 }
                 total.fetch_add(n, Ordering::Relaxed);
             }
@@ -216,33 +228,45 @@ impl Ge {
 }
 
 /// One row: the state, its y and its run [x0, x1).
-struct Row<'a> {
-    p: &'a Pipe,
-    y: i32,
-    x0: i32,
-    x1: i32,
+pub(super) struct Row<'a> {
+    pub p: &'a Pipe,
+    pub y: i32,
+    pub x0: i32,
+    pub x1: i32,
 }
 
-/// `span` for the primitive's texture format and filter. `fbuf` and `zbuf` start at pixel x0's
-/// colour and depth (`zbuf` is empty without depth).
-fn draw(f: &Fast, clut: &[[u8; 4]; 512], src: &[u8], fbuf: &mut [u8], zbuf: &mut [u8], row: &Row, px: &impl Fn(i32) -> Px) -> u64 {
+/// `span` for the primitive's texture format and filter (`linear`, or chosen per pixel with
+/// mipmaps; `lod_w` for slope-mode LOD). `fbuf` and `zbuf` start at pixel x0's colour and depth
+/// (`zbuf` is empty without depth).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw(
+    f: &Fast,
+    linear: bool,
+    lod_w: f32,
+    clut: &[[u8; 4]; 512],
+    src: &[u8],
+    fbuf: &mut [u8],
+    zbuf: &mut [u8],
+    row: &Row,
+    px: &impl Fn(i32) -> Px,
+) -> u64 {
     let m = f.mip.as_ref();
     match &f.tex {
-        None => span::<UNTEXTURED, false>(row, None, None, src, clut, fbuf, zbuf, px),
-        Some((t, linear)) => {
+        None => span::<UNTEXTURED, false>(row, None, None, 0.0, src, clut, fbuf, zbuf, px),
+        Some(t) => {
             let format = t.format;
             let t = Some(t);
             match (format, linear, m.is_some()) {
-                (5, _, true) => span::<5, false>(row, t, m, src, clut, fbuf, zbuf, px),
-                (_, _, true) => span::<ANY_FORMAT, false>(row, t, m, src, clut, fbuf, zbuf, px),
-                (3, false, _) => span::<3, false>(row, t, None, src, clut, fbuf, zbuf, px),
-                (3, true, _) => span::<3, true>(row, t, None, src, clut, fbuf, zbuf, px),
-                (4, false, _) => span::<4, false>(row, t, None, src, clut, fbuf, zbuf, px),
-                (4, true, _) => span::<4, true>(row, t, None, src, clut, fbuf, zbuf, px),
-                (5, false, _) => span::<5, false>(row, t, None, src, clut, fbuf, zbuf, px),
-                (5, true, _) => span::<5, true>(row, t, None, src, clut, fbuf, zbuf, px),
-                (_, false, _) => span::<ANY_FORMAT, false>(row, t, None, src, clut, fbuf, zbuf, px),
-                (_, true, _) => span::<ANY_FORMAT, true>(row, t, None, src, clut, fbuf, zbuf, px),
+                (5, _, true) => span::<5, false>(row, t, m, lod_w, src, clut, fbuf, zbuf, px),
+                (_, _, true) => span::<ANY_FORMAT, false>(row, t, m, lod_w, src, clut, fbuf, zbuf, px),
+                (3, false, _) => span::<3, false>(row, t, None, lod_w, src, clut, fbuf, zbuf, px),
+                (3, true, _) => span::<3, true>(row, t, None, lod_w, src, clut, fbuf, zbuf, px),
+                (4, false, _) => span::<4, false>(row, t, None, lod_w, src, clut, fbuf, zbuf, px),
+                (4, true, _) => span::<4, true>(row, t, None, lod_w, src, clut, fbuf, zbuf, px),
+                (5, false, _) => span::<5, false>(row, t, None, lod_w, src, clut, fbuf, zbuf, px),
+                (5, true, _) => span::<5, true>(row, t, None, lod_w, src, clut, fbuf, zbuf, px),
+                (_, false, _) => span::<ANY_FORMAT, false>(row, t, None, lod_w, src, clut, fbuf, zbuf, px),
+                (_, true, _) => span::<ANY_FORMAT, true>(row, t, None, lod_w, src, clut, fbuf, zbuf, px),
             }
         }
     }
@@ -252,8 +276,9 @@ fn draw(f: &Fast, clut: &[[u8; 4]; 512], src: &[u8], fbuf: &mut [u8], zbuf: &mut
 /// with the magnification filter at LOD <= 0, else the nearest level or a blend of the two
 /// nearest, each sampled at its own texel coordinates.
 #[inline(always)]
-fn sample_mip<const FMT: u32>(t: &Texture, m: &Mip, clut: &[[u8; 4]; 512], src: &[u8], u: f32, v: f32, auto: f32) -> [u8; 4] {
-    let lod = t.lod(auto, m.lod_w);
+#[allow(clippy::too_many_arguments)]
+fn sample_mip<const FMT: u32>(t: &Texture, m: &Mip, lod_w: f32, clut: &[[u8; 4]; 512], src: &[u8], u: f32, v: f32, auto: f32) -> [u8; 4] {
+    let lod = t.lod(auto, lod_w);
     if lod <= 0.0 {
         let s = &src[m.levels[0].1..];
         return t.filter(u, v, t.linear_mag, |x, y| t.texel_in::<FMT>(clut, s, x, y));
@@ -283,6 +308,7 @@ fn span<const FMT: u32, const LIN: bool>(
     r: &Row,
     t: Option<&Texture>,
     mip: Option<&Mip>,
+    lod_w: f32,
     src: &[u8],
     clut: &[[u8; 4]; 512],
     fbuf: &mut [u8],
@@ -307,7 +333,7 @@ fn span<const FMT: u32, const LIN: bool>(
             && let Some(t) = t
         {
             let s = match mip {
-                Some(m) => sample_mip::<FMT>(t, m, clut, src, a.u, a.v, a.lod),
+                Some(m) => sample_mip::<FMT>(t, m, lod_w, clut, src, a.u, a.v, a.lod),
                 None => t.filter(a.u, a.v, LIN, |x, y| t.texel_in::<FMT>(clut, src, x, y)),
             };
             col = tex_func(p.tex_func, col, s.map(|x| x as u32), p.env);

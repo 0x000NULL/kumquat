@@ -9,6 +9,7 @@
 //! CLUT. Lists run synchronously: [`Ge::run`] executes from a PC to END or to the stall address
 //! and reports why it stopped; time does not pass while the GE draws (COMPAT).
 
+mod batch;
 mod fast;
 mod patch;
 mod pool;
@@ -214,6 +215,9 @@ pub struct Ge {
     /// The worker pool for `threads`, made on first use.
     #[cfg_attr(feature = "savestate", serde(skip))]
     pool: Option<std::sync::Arc<pool::Pool>>,
+    /// Triangles queued for the pool (`batch.rs`); empty whenever `run` has returned.
+    #[cfg_attr(feature = "savestate", serde(skip))]
+    batch: batch::Batch,
     /// Commands lists may still run this frame (`FRAME_COMMANDS` at each frame's start).
     pub budget: u64,
     /// Lists cut short by the per-frame budget, and calls ended by a fetch from unmapped
@@ -252,6 +256,14 @@ impl Ge {
             self.pool = Some(std::sync::Arc::new(pool::Pool::new(self.threads - 1)));
         }
         self.pool.clone()
+    }
+
+    /// True when the next primitive will decode the CLUT again (`refresh_clut`), so a batch
+    /// still reading the old one must be drawn first.
+    fn clut_stale(&self) -> bool {
+        self.enabled(cmd::TEXTURE_ENABLE)
+            && (4..=7).contains(&(self.reg(cmd::TEX_FORMAT) & 0xF))
+            && self.clut_rgba_fmt != self.reg(cmd::CLUT_FORMAT) & 3
     }
 
     /// Brings the decoded CLUT up to date with CLUT_FORMAT (before a primitive samples it).
@@ -305,6 +317,7 @@ impl Default for Ge {
                 .max(1),
             thread_min: 4096,
             pool: None,
+            batch: batch::Batch::default(),
             budget: FRAME_COMMANDS,
             capped: 0,
             unmapped_returns: 0,
@@ -372,7 +385,14 @@ impl Ge {
     /// when no call is open. Inferred, not documented: Ratchet & Clank calls address 0 (BASE 0,
     /// CALL 0, as sceGuCallList(NULL) would emit) and runs on hardware, so the GE cannot hang
     /// there, and ending the call is the least behaviour consistent with that.
-    pub fn run(&mut self, mem: &mut Memory, mut pc: u32, stall: u32) -> (u32, Stop) {
+    pub fn run(&mut self, mem: &mut Memory, pc: u32, stall: u32) -> (u32, Stop) {
+        let r = self.run_list(mem, pc, stall);
+        // Nothing stays queued once the GE stops: the CPU and the display may look at VRAM.
+        self.flush(mem);
+        r
+    }
+
+    fn run_list(&mut self, mem: &mut Memory, mut pc: u32, stall: u32) -> (u32, Stop) {
         let mut prev = cmd::NOP;
         let mut prev_arg = 0;
         let mut prev_pc = pc;
@@ -558,7 +578,11 @@ impl Ge {
                 }
                 self.clut_rgba_fmt = u32::MAX;
             }
-            cmd::TRX_START => self.transfer(mem, arg & 1 != 0),
+            cmd::TRX_START => {
+                // A transfer may read what the batch draws, or write what it reads.
+                self.flush(mem);
+                self.transfer(mem, arg & 1 != 0);
+            }
             _ => {}
         }
     }
