@@ -38,7 +38,7 @@ impl Shared {
     }
 }
 
-pub(super) struct Pool {
+pub(crate) struct Pool {
     shared: Arc<Shared>,
     workers: Vec<JoinHandle<()>>,
 }

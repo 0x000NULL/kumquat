@@ -16,6 +16,9 @@ pub trait SectorSource: Send {
     fn sectors(&self) -> u32;
     /// Reads sector `lba` into `buf`. Past the end, or on an I/O error, returns false.
     fn read_sector(&mut self, lba: u32, buf: &mut [u8; SECTOR]) -> bool;
+    /// A hint before one read of `count` sectors from `lba`, in order: a source may decode them
+    /// ahead (a CHD, in parallel). What `read_sector` returns never depends on it.
+    fn prefetch(&mut self, _lba: u32, _count: u32) {}
 }
 
 /// An image held in memory.

@@ -12,7 +12,7 @@
 mod batch;
 mod fast;
 mod patch;
-mod pool;
+pub(crate) mod pool;
 mod raster;
 mod texture;
 mod vertex;

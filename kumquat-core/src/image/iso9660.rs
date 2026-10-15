@@ -102,6 +102,11 @@ impl Iso {
             return 0;
         }
         let want = (out.len() as u64).min(size - offset) as usize;
+        if want > 0 {
+            let first = (offset / SECTOR as u64) as u32;
+            let last = ((offset + want as u64 - 1) / SECTOR as u64) as u32;
+            self.src.prefetch(lba + first, last - first + 1);
+        }
         let mut done = 0;
         let mut sec = [0u8; SECTOR];
         while done < want {
