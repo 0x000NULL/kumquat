@@ -72,12 +72,12 @@ image = "Burnout Legends (USA) (En,Fr,De,Es,It,Nl) (v1.00).chd"
 id = "ULUS10025"
 input = "burnout.toml"
 ms = true
-# M8 (the exit title replacing Patapon; reviewed 2026-10-14, regression goldens; the logo is held:
-# its mirrored lettering is being checked): the intro movie, the title, a new profile (the
+# M8 (the exit title replacing Patapon; reviewed 2026-10-14, regression goldens; the logo's mirrored
+# lettering is the title movie's own art): the intro movie, the title, a new profile (the
 # name keyboard, the save prompt), the menus, and the first World Tour race.
 shot = [
     { frame = 900, name = "movie", hash = "181b810ffb487f58" },
-    { frame = 1200, name = "logo" },
+    { frame = 1200, name = "logo", hash = "5e1fad07912174fa" },
     { frame = 1500, name = "title", hash = "d34501a32a686a11" },
     { frame = 2100, name = "profile-name", hash = "3c9b6f11f1310828" },
     { frame = 2250, name = "profile-save", hash = "ee670cbf97a446c4" },
