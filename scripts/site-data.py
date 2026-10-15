@@ -49,7 +49,7 @@ OTHERS = [
     ("Daxter (USA) (En,Fr,De,Es,It).chd", "UCUS98618", "nothing", "encrypted-only: cannot boot"),
     ("Tekken - Dark Resurrection (USA) (En,Fr,De,Es,It).chd", "ULUS10139", "nothing", "encrypted-only: cannot boot"),
     ("Crisis Core - Final Fantasy VII (USA).chd", "ULUS10336", "boots", "the opening movie"),
-    ("Grand Theft Auto - Liberty City Stories (USA) (En,Fr,De,Es,It) (v1.05).chd", "ULUS10041", "boots", "the Rockstar North logo movie, then a black screen"),
+    ("Grand Theft Auto - Liberty City Stories (USA) (En,Fr,De,Es,It) (v1.05).chd", "ULUS10041", "boots", "the Rockstar North logo and the intro movie"),
 ]
 
 

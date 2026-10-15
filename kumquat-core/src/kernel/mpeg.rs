@@ -401,6 +401,27 @@ fn sceMpegRegistStream(c: &mut Ctx) {
         }
         _ => {}
     }
+    // A stream registered anew is a new movie's (GTA: Liberty City Stories plays its second
+    // movie through the ring buffer of its first): its clock starts again, and it has not
+    // ended. The read cursors stay, for a game that puts before it registers.
+    if let Some(rb) = ring_of(c, h)
+        && let Some(r) = c.k.mpeg.rings.get_mut(&rb)
+    {
+        r.eof = false;
+        match ty {
+            0 => {
+                r.v_last_pts = None;
+                r.v_pts_pack = None;
+            }
+            1 => {
+                r.a_base = None;
+                r.a_samples = 0;
+                r.a_parse = None;
+                r.a_es.clear();
+            }
+            _ => {}
+        }
+    }
     c.k.mpeg.next_token += 1;
     let token = 0x0001_0000 | (ty << 8) | (c.k.mpeg.next_token & 0xFF);
     c.ret(token);
