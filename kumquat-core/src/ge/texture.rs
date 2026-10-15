@@ -246,7 +246,7 @@ impl Texture {
     }
 
     /// Level `n` as a texture of its own.
-    fn level(&self, n: u32) -> Texture {
+    pub(super) fn level(&self, n: u32) -> Texture {
         let [addr, bufw, w, h] = self.levels[n as usize];
         Texture { addr, bufw, w, h, ..*self }
     }

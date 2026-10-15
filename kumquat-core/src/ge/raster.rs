@@ -275,6 +275,18 @@ impl Ge {
             (gx, gy)
         };
         let (uqd, vqd, qd) = if per_pixel { (grad(&|p| p.uq), grad(&|p| p.vq), grad(&|p| p.q)) } else { Default::default() };
+        // A pixel's level of detail: per pixel from u, v and q, or the triangle's.
+        let tri_lod = self.lod;
+        let pixel_lod = |u: f32, tv: f32, q: f32| {
+            if !per_pixel {
+                return tri_lod;
+            }
+            // d(A/Q) = (dA - (A/Q) dQ) / Q.
+            let (ux, uy) = ((uqd.0 - u * qd.0) / q, (uqd.1 - u * qd.1) / q);
+            let (vx, vy) = ((vqd.0 - tv * qd.0) / q, (vqd.1 - tv * qd.1) / q);
+            let rho2 = (ux * ux + vx * vx).max(uy * uy + vy * vy);
+            if rho2 > 0.0 { 0.5 * rho2.log2() } else { 0.0 }
+        };
         let flat = pipe.flat.then_some(flat_color);
         // The attributes as rows of eight lanes, one per vertex (uq, vq, the colour, fog, z), and
         // q apart: the per-pixel interpolation and divisions run lane-wise.
@@ -313,8 +325,8 @@ impl Ge {
                     (l, r, fy)
                 },
                 |&fy, x| {
-                    let (_, z, c, u, v, _, _) = at(x, fy);
-                    Px { z, c, u, v }
+                    let (_, z, c, u, v, fog, q) = at(x, fy);
+                    Px { z, c, u, v, lod: pixel_lod(u, v, q), fog }
                 },
             )
         {
@@ -325,8 +337,8 @@ impl Ge {
             let (l, r) = if spans { row_span(&edges, &pass, min_x, max_x, fy) } else { (min_x, max_x) };
             if let Some(f) = &fast
                 && self.fast_span(mem, pipe, f, y, l, r, |x| {
-                    let (_, z, c, u, v, _, _) = at(x, fy);
-                    Px { z, c, u, v }
+                    let (_, z, c, u, v, fog, q) = at(x, fy);
+                    Px { z, c, u, v, lod: pixel_lod(u, v, q), fog }
                 })
             {
                 continue;
@@ -343,11 +355,7 @@ impl Ge {
                 }
                 entered = true;
                 if per_pixel {
-                    // d(A/Q) = (dA - (A/Q) dQ) / Q.
-                    let (ux, uy) = ((uqd.0 - u * qd.0) / q, (uqd.1 - u * qd.1) / q);
-                    let (vx, vy) = ((vqd.0 - tv * qd.0) / q, (vqd.1 - tv * qd.1) / q);
-                    let rho2 = (ux * ux + vx * vx).max(uy * uy + vy * vy);
-                    self.lod = if rho2 > 0.0 { 0.5 * rho2.log2() } else { 0.0 };
+                    self.lod = pixel_lod(u, tv, q);
                 }
                 self.fragment(mem, pipe, x, y, z, color, u, tv, fog);
             }
@@ -383,6 +391,7 @@ impl Ge {
         us.clear();
         us.extend((sx..ex).map(|x| if dx != 0.0 { ua + (ub - ua) * (x as f32 + 0.5 - pa.x) / dx } else { ua }));
         let fast = self.fast(pipe);
+        let (lod, fog) = (self.lod, b.fog);
         let tv_at = |y: i32| if dy != 0.0 { va + (vb - va) * (y as f32 + 0.5 - pa.y) / dy } else { va };
         if let Some(f) = &fast
             && self.fast_rows(
@@ -392,7 +401,7 @@ impl Ge {
                 (sy, ey),
                 (sx, ex),
                 |y| (sx, ex, tv_at(y)),
-                |&tv, x| Px { z: pb.z, c: color, u: us[(x - sx) as usize], v: tv },
+                |&tv, x| Px { z: pb.z, c: color, u: us[(x - sx) as usize], v: tv, lod, fog },
             )
         {
             self.span_u = us;
@@ -401,7 +410,7 @@ impl Ge {
         for y in sy..ey {
             let tv = tv_at(y);
             if let Some(f) = &fast
-                && self.fast_span(mem, pipe, f, y, sx, ex, |x| Px { z: pb.z, c: color, u: us[(x - sx) as usize], v: tv })
+                && self.fast_span(mem, pipe, f, y, sx, ex, |x| Px { z: pb.z, c: color, u: us[(x - sx) as usize], v: tv, lod, fog })
             {
                 continue;
             }
@@ -525,10 +534,7 @@ impl Ge {
         if let Some(fc) = p.fog
             && fog < 1.0
         {
-            let f = fog.max(0.0);
-            for i in 0..3 {
-                col[i] = (col[i] as f32 * f + fc[i] as f32 * (1.0 - f) + 0.5) as u32;
-            }
+            col = self::fog(col, fc, fog);
         }
         if let Some((func, r, mask)) = p.alpha_test
             && !test(func, col[3] & mask, r & mask)
@@ -588,6 +594,17 @@ impl Ge {
         write_fb(mem, px, p.fb_fmt, [col[0], col[1], col[2], stencil], p.mask);
         self.pixels += 1;
     }
+}
+
+/// Fog: the colour moved toward the fog colour `fc` by 1 - `f` (`f` below 1; at or below 0, all
+/// fog); alpha is kept.
+#[inline(always)]
+pub(super) fn fog(mut col: [u32; 4], fc: [u32; 3], f: f32) -> [u32; 4] {
+    let f = f.max(0.0);
+    for i in 0..3 {
+        col[i] = (col[i] as f32 * f + fc[i] as f32 * (1.0 - f) + 0.5) as u32;
+    }
+    col
 }
 
 /// The edge function of a -> b at (x, y): positive on the inside of a positive-area triangle.
@@ -910,6 +927,12 @@ mod tests {
             7 => (3, Some(5), true, 0x101, 0, 0x100, Some(2 | (3 << 4)), Some((7, true)), false, 0, false, false),
             // Stencil (below): Ratchet's state, and a masked EQUAL test on 4444.
             8 => (3, Some(4), true, 0x101, 0, 0x10100, Some(2 | (3 << 4)), Some((6, false)), false, 0, false, false),
+            // Mipmaps (`mip` below): Burnout's state (swizzled CLUT8, linear within and between
+            // levels, auto LOD per pixel); CLUT4 in VRAM, nearest level, constant LOD; 8888,
+            // nearest within levels and linear between them, slope LOD.
+            10 => (3, Some(5), true, 0x107, 0, 0x100, Some(2 | (3 << 4)), Some((7, true)), false, 0, false, false),
+            11 => (1, Some(4), false, 0x005, 0x101, 0x100, None, Some((4, true)), true, 0, true, false),
+            12 => (3, Some(3), false, 0x106, 0, 0x101, Some(2 | (3 << 4)), None, false, 0, false, false),
             _ => (2, Some(5), false, 0x001, 0, 0x100, Some(2 | (3 << 4)), Some((4, true)), false, 0, false, false),
         };
         r[cmd::FBP as usize] = 0;
@@ -942,6 +965,32 @@ mod tests {
             r[cmd::CLUT_FORMAT as usize] = (if fmt == 4 { 1 } else { 3 }) | (0xFF << 8) | (if fmt == 4 { 2 << 2 } else { 0 });
             r[cmd::ALPHA_TEST_ENABLE as usize] = 1;
             r[cmd::ALPHA_TEST as usize] = 6 | (0x10 << 8) | (0xFF << 16);
+        }
+        // Mipmaps: TEX_LEVEL mode and bias (in sixteenths); four levels, 64 down to 8 texels.
+        let mip = match setup {
+            10 => Some((0, 0i8)),
+            11 => Some((1, 24)),
+            12 => Some((2, -8)),
+            _ => None,
+        };
+        if let Some((mode, bias)) = mip {
+            let base = if in_vram { 0x18_0000 } else { 0x80_0000 };
+            r[cmd::TEX_MODE as usize] |= 3 << 16;
+            r[cmd::TEX_LEVEL as usize] = mode | ((bias as u8 as u32) << 16);
+            r[cmd::TEX_LOD_SLOPE as usize] = 0.02f32.to_bits() >> 8;
+            for n in 1..4usize {
+                r[cmd::TEX_ADDR0 as usize + n] = base + [0, 0x4000, 0x6000, 0x7000][n];
+                r[cmd::TEX_BUFW0 as usize + n] = (64 >> n) | (r[cmd::TEX_BUFW0 as usize] & 0xF_0000);
+                r[cmd::TEX_SIZE0 as usize + n] = (6 - n as u32) | ((6 - n as u32) << 8);
+            }
+        }
+        // Texture coordinates spread wide enough to minify, for the mipmapped scenes.
+        let uv = if mip.is_some() { 1500.0 } else { 80.0 };
+        // Fog (setups 10 and 12): factors from beyond the fog to beyond none.
+        let fogged = matches!(setup, 10 | 12);
+        if fogged {
+            r[cmd::FOG_ENABLE as usize] = 1;
+            r[cmd::FOG_COLOR as usize] = 0x70_A0C8;
         }
         match setup {
             // ALWAYS, ref 0x40; ops: sfail KEEP, zfail INCR, zpass REPLACE.
@@ -978,10 +1027,10 @@ mod tests {
                     y: rng.coord(-40.0, 310.0),
                     z: rng.f(0.0, 65535.0),
                     q,
-                    uq: rng.f(-80.0, 80.0) * q,
-                    vq: rng.f(-80.0, 80.0) * q,
+                    uq: rng.f(-uv, uv) * q,
+                    vq: rng.f(-uv, uv) * q,
                     cq: c.map(|c| c * q),
-                    fq: q,
+                    fq: if fogged { rng.f(-0.3, 1.3) * q } else { q },
                 }
             });
             ge.raster_tri(&mut mem, &pipe, v, [255.0, 128.0, 64.0, 200.0]);
@@ -1104,7 +1153,7 @@ mod tests {
 
     #[test]
     fn fast_paths_match_the_plain_rasteriser() {
-        for setup in 0..10 {
+        for setup in 0..13 {
             let (plain, n) = scene(0, setup);
             assert!(n > 100_000, "setup {setup}: the scene draws ({n} pixels)");
             for mode in [1, 2] {
