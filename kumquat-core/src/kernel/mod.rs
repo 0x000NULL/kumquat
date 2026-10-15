@@ -109,6 +109,7 @@ static LIBRARIES: &[&Library] = &[
     &misc::UTILS,
     &misc::UTILITY,
     &misc::POWER,
+    &misc::DMAC,
     &misc::KERNEL_LIBRARY,
     &umd::UMD,
     &modmgr::MODMGR,

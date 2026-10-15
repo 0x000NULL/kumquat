@@ -733,6 +733,7 @@ pub static THREADMAN: Library = Library {
         func!(sceKernelWakeupThread, 1),
         func!(sceKernelCreateSema, 5),
         func!(sceKernelDeleteSema, 1),
+        func!(sceKernelCancelSema, 3),
         func!(sceKernelSignalSema, 2),
         func!(sceKernelWaitSema, 3),
         func!(sceKernelWaitSemaCB, 3),
@@ -746,6 +747,10 @@ pub static THREADMAN: Library = Library {
         func!(sceKernelUnlockLwMutex, 2),
         func!(sceKernelGetSystemTimeLow, 0),
         func!(sceKernelGetSystemTimeWide, 0),
+        func!(sceKernelSysClock2USec, 3),
+        func!(sceKernelSysClock2USecWide, 4),
+        func!(sceKernelUSec2SysClock, 2),
+        func!(sceKernelUSec2SysClockWide, 1),
         func!(sceKernelGetSystemTime, 1),
         func!(sceKernelCreateCallback, 3),
         func!(sceKernelDeleteCallback, 1),
@@ -1092,6 +1097,26 @@ fn sceKernelDeleteSema(c: &mut Ctx) {
     c.ret(0);
 }
 
+/// sceKernelCancelSema(uid, new count, *waiting): every waiter wakes with WAIT_CANCEL and is
+/// counted into `*waiting`; the count becomes `new count` (negative: the initial count).
+fn sceKernelCancelSema(c: &mut Ctx) {
+    let (uid, count, out) = (c.arg(0), c.arg(1) as i32, c.arg(2));
+    let Some(s) = sema(c, uid) else { return c.ret(UNKNOWN_SEMID) };
+    if count > s.max {
+        return c.ret(ILLEGAL_COUNT);
+    }
+    s.count = if count < 0 { s.init } else { count };
+    let ws = c.k.threads.waiters(|w| matches!(w, Wait::Sema { uid: u, .. } if *u == uid));
+    if out != 0 {
+        c.mem.write32(out, ws.len() as u32);
+    }
+    for w in ws {
+        c.k.threads.wake(w, WAIT_CANCEL);
+    }
+    c.k.resched = true;
+    c.ret(0);
+}
+
 /// Hands out a semaphore's count to its waiters, in order (FIFO, or by priority with attr
 /// 0x100), while each one's request fits.
 fn sema_wake(c: &mut Ctx, uid: u32) {
@@ -1336,6 +1361,46 @@ fn sceKernelUnlockLwMutex(c: &mut Ctx) {
 fn sceKernelGetSystemTimeLow(c: &mut Ctx) {
     let v = c.k.now_us() as u32;
     c.ret(v);
+}
+
+/// Writes a microsecond count as seconds and microseconds (either pointer may be NULL).
+fn split_usec(c: &mut Ctx, v: u64, sec: u32, usec: u32) {
+    if sec != 0 {
+        c.mem.write32(sec, (v / 1_000_000) as u32);
+    }
+    if usec != 0 {
+        c.mem.write32(usec, (v % 1_000_000) as u32);
+    }
+}
+
+/// sceKernelSysClock2USec(SceKernelSysClock *clock, *sec, *usec): the system clock counts
+/// microseconds.
+fn sceKernelSysClock2USec(c: &mut Ctx) {
+    let (clock, sec, usec) = (c.arg(0), c.arg(1), c.arg(2));
+    let v = c.mem.read32(clock) as u64 | (c.mem.read32(clock + 4) as u64) << 32;
+    split_usec(c, v, sec, usec);
+    c.ret(0);
+}
+
+/// sceKernelSysClock2USecWide(SceInt64 clock (a0:a1), *sec, *usec).
+fn sceKernelSysClock2USecWide(c: &mut Ctx) {
+    let (v, sec, usec) = (c.arg64(0), c.arg(2), c.arg(3));
+    split_usec(c, v, sec, usec);
+    c.ret(0);
+}
+
+/// sceKernelUSec2SysClock(usec, SceKernelSysClock *clock).
+fn sceKernelUSec2SysClock(c: &mut Ctx) {
+    let (us, clock) = (c.arg(0), c.arg(1));
+    c.mem.write32(clock, us);
+    c.mem.write32(clock + 4, 0);
+    c.ret(0);
+}
+
+/// sceKernelUSec2SysClockWide(usec): the clock value, 64-bit.
+fn sceKernelUSec2SysClockWide(c: &mut Ctx) {
+    let us = c.arg(0) as u64;
+    c.ret64(us);
 }
 
 fn sceKernelGetSystemTimeWide(c: &mut Ctx) {

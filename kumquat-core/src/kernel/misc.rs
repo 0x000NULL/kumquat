@@ -415,6 +415,24 @@ fn sceUtilityGetSystemParamString(c: &mut Ctx) {
     c.ret(0);
 }
 
+/// sceDmac: memory-to-memory DMA, done at once (no emulated time, like the IO).
+pub static DMAC: Library = Library { name: "sceDmac", funcs: &[func!(sceDmacMemcpy, 3), func!(sceDmacTryMemcpy, 3)] };
+
+/// sceDmacMemcpy(dst, src, size). A zero size or an address outside memory is an argument error.
+fn sceDmacMemcpy(c: &mut Ctx) {
+    let (dst, src, size) = (c.arg(0), c.arg(1), c.arg(2));
+    if size == 0 || c.mem.slice(src).is_none_or(|s| s.len() < size as usize) || c.mem.slice(dst).is_none_or(|s| s.len() < size as usize) {
+        return c.ret(super::errors::INVALID_POINTER);
+    }
+    let data = c.mem.read_bytes(src, size as usize);
+    c.mem.write_bytes(dst, &data);
+    c.ret(0);
+}
+
+fn sceDmacTryMemcpy(c: &mut Ctx) {
+    sceDmacMemcpy(c);
+}
+
 pub static POWER: Library = Library {
     name: "scePower",
     funcs: &[
@@ -426,6 +444,7 @@ pub static POWER: Library = Library {
         func!(scePowerGetCpuClockFrequencyInt, 0),
         func!(scePowerGetBusClockFrequency, 0),
         func!(scePowerGetBusClockFrequencyInt, 0),
+        func!(scePowerGetPllClockFrequencyInt, 0),
         func!(scePowerRegisterCallback, 2),
         func!(scePowerUnregisterCallback, 1),
         func!(scePowerIsPowerOnline, 0),
@@ -488,6 +507,11 @@ fn scePowerGetBusClockFrequency(c: &mut Ctx) {
 }
 fn scePowerGetBusClockFrequencyInt(c: &mut Ctx) {
     let v = c.k.bus_mhz;
+    c.ret(v);
+}
+/// The PLL feeds the CPU and (halved) the bus: the larger of the two.
+fn scePowerGetPllClockFrequencyInt(c: &mut Ctx) {
+    let v = c.k.cpu_mhz.max(c.k.bus_mhz * 2);
     c.ret(v);
 }
 fn scePowerRegisterCallback(c: &mut Ctx) {

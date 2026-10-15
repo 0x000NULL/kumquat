@@ -221,6 +221,26 @@ impl Io {
     }
 }
 
+const SECTOR_BYTES: u32 = 2048;
+
+/// The name marking the bare UMD device's entry ("umd0:", "umd1:"): a block device that reads
+/// and seeks in 2048-byte sectors (Crisis Core reads it so: seeks to sector numbers, reads of
+/// 1 to 0x26 sectors). A name no ISO 9660 file can have, so states keep their format.
+const BLOCK_DEVICE: &str = "\0umd-block";
+
+fn is_block(o: &Open) -> bool {
+    matches!(o, Open::Umd { entry, .. } if entry.name == BLOCK_DEVICE)
+}
+
+/// A raw span of the UMD named by "/sce_lbn0x<lbn>_size0x<bytes>" (hex; uofw isofs as
+/// documentation of the format only).
+fn lbn_path(p: &str) -> Option<Entry> {
+    let rest = p.strip_prefix("/sce_lbn")?;
+    let (lbn, size) = rest.split_once("_size")?;
+    let hex = |s: &str| u32::from_str_radix(s.trim_start_matches("0x").trim_start_matches("0X"), 16).ok();
+    Some(Entry { name: String::new(), lba: hex(lbn)?, size: hex(size)?, dir: false })
+}
+
 /// The entry of host directory `dir` whose name equals `name` ignoring ASCII case; of several,
 /// the first in byte order. None if there is none (or `dir` cannot be listed).
 fn find_ci(dir: &std::path::Path, name: &str) -> Option<std::ffi::OsString> {
@@ -395,7 +415,19 @@ fn sceIoOpen(c: &mut Ctx) {
             if flags & (O_WRONLY | O_CREAT | O_TRUNC | O_APPEND) != 0 {
                 Err(ERRNO_READ_ONLY)
             } else {
-                match io.umd.as_mut().and_then(|u| u.find(&p)) {
+                let raw = path.split_once(':').is_some_and(|(_, rest)| rest.trim_matches('/').is_empty())
+                    && path.to_ascii_lowercase().starts_with("umd");
+                let found = match io.umd.as_mut() {
+                    // The bare UMD device ("umd0:", "umd1:"): the whole disc as one file.
+                    Some(u) if raw => {
+                        Some(Entry { name: BLOCK_DEVICE.into(), lba: 0, size: u.sectors().saturating_mul(SECTOR_BYTES), dir: false })
+                    }
+                    // "/sce_lbn0x<lbn>_size0x<bytes>": a span of the disc by sector (uofw isofs,
+                    // behaviour only: both numbers hex, the size in bytes).
+                    Some(u) => lbn_path(&p).or_else(|| u.find(&p)),
+                    None => None,
+                };
+                match found {
                     Some(e) if !e.dir => Ok(Open::Umd { entry: e, pos: 0, path: path.clone() }),
                     Some(_) => Err(ERRNO_IS_DIRECTORY),
                     None => Err(ERRNO_FILE_NOT_FOUND),
@@ -465,13 +497,16 @@ fn sceIoRead(c: &mut Ctx) {
     let Some(o) = c.k.io.fds.get_mut(&fd) else {
         return c.ret(if fd == STDIN { 0 } else { ERRNO_INVALID_FILE_DESCRIPTOR });
     };
+    // The UMD block device counts in sectors: the size asked for and the result.
+    let block = is_block(o);
+    let size = if block { size.saturating_mul(SECTOR_BYTES as usize) } else { size };
     let Some(dst) = c.mem.slice_mut_n(buf, size) else { return c.ret(ERRNO_INVALID_ARGUMENT) };
     let size = size.min(dst.len());
     let n = match o {
         Open::Umd { entry, pos, .. } => {
             let n = c.k.io.umd.as_mut().map_or(0, |u| u.read(entry, *pos, &mut dst[..size]));
             *pos += n as u64;
-            n
+            if block { n / SECTOR_BYTES as usize } else { n }
         }
         Open::Ms { file, .. } => {
             let mut done = 0;
@@ -515,6 +550,20 @@ fn sceIoWrite(c: &mut Ctx) {
 
 fn seek(c: &mut Ctx, fd: u32, off: i64, whence: u32) -> Result<u64, u32> {
     let o = c.k.io.fds.get_mut(&fd).ok_or(ERRNO_INVALID_FILE_DESCRIPTOR)?;
+    if is_block(o) {
+        // The block device seeks in sectors.
+        let Open::Umd { entry, pos, .. } = o else { unreachable!() };
+        let sectors = (entry.size / SECTOR_BYTES) as i64;
+        let base = match whence {
+            0 => 0,
+            1 => (*pos / SECTOR_BYTES as u64) as i64,
+            2 => sectors,
+            _ => return Err(ERRNO_INVALID_ARGUMENT),
+        };
+        let n = base.checked_add(off).filter(|v| *v >= 0).ok_or(ERRNO_INVALID_ARGUMENT)?;
+        *pos = n as u64 * SECTOR_BYTES as u64;
+        return Ok(n as u64);
+    }
     match o {
         Open::Umd { entry, pos, .. } => {
             let base = match whence {
@@ -1244,6 +1293,29 @@ mod tests {
         let d = s.call("sceIoDopen", &["ms0:/"], &[]);
         assert!(d < 0x8000_0000);
         s.call("sceIoDclose", &[], &[d]);
+    }
+
+    /// The bare UMD device reads and seeks in sectors; "/sce_lbn0x.._size0x.." is a byte span.
+    #[test]
+    fn umd_block_device_and_lbn_paths() {
+        let mut data = vec![0u8; 3 * 2048];
+        data[2048..2048 + 4].copy_from_slice(b"KQ01");
+        let img = crate::image::iso9660::build(&[("A.BIN", &data)]);
+        let lba = img.windows(4).position(|w| w == b"KQ01").unwrap() as u32 / 2048;
+        let mut s = Stick::new("umd");
+        s.k.io.umd = Some(Iso::open(Box::new(crate::image::MemSource(img))).unwrap());
+        let fd = s.call("sceIoOpen", &["umd0:"], &[O_RDONLY, 0]);
+        assert!(fd < 0x8000_0000, "{fd:#x}");
+        assert_eq!(s.call("sceIoLseek32", &[], &[fd, lba, 0]), lba, "a sector number");
+        assert_eq!(s.call("sceIoRead", &[], &[fd, 0x0892_0000, 2]), 2, "two sectors");
+        assert_eq!(s.mem.read_bytes(0x0892_0000, 4), b"KQ01");
+        assert_eq!(s.call("sceIoLseek32", &[], &[fd, 0, 1]), lba + 2, "the position, in sectors");
+        s.call("sceIoClose", &[], &[fd]);
+        let path = format!("disc0:/sce_lbn0x{lba:x}_size0x10");
+        let fd = s.call("sceIoOpen", &[&path], &[O_RDONLY, 0]);
+        assert!(fd < 0x8000_0000, "{fd:#x}");
+        assert_eq!(s.call("sceIoRead", &[], &[fd, 0x0893_0000, 0x100]), 0x10, "bytes, clipped to the span");
+        assert_eq!(s.mem.read_bytes(0x0893_0000, 4), b"KQ01");
     }
 
     #[test]

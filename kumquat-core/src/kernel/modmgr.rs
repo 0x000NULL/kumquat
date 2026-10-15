@@ -66,6 +66,27 @@ const SYSTEM_MODULES: &[&str] = &[
 ];
 
 /// True if `path` names one of Sony's modules (HLE'd, never loaded).
+/// Sony system modules by the name in their ~PSP header, for modules loaded from a path that
+/// names no file ("disc0:/sce_lbn0x.._size0x.."). Only names a title has shown are listed (each
+/// in docs/COMPAT.md); their libraries are HLE'd like the file names above.
+const SYSTEM_MODULE_NAMES: &[&str] = &[
+    "sceAudiocodec_Driver",  // GTA: Liberty City Stories (audiocodec.prx)
+    "sceMpeg_library",       // GTA: Liberty City Stories
+    "sceMpegbase_Driver",    // GTA: Liberty City Stories
+    "sceVideocodec_Driver",  // GTA: Liberty City Stories
+    "sceSAScore",            // GTA: Liberty City Stories
+    "sceATRAC3plus_Library", // GTA: Liberty City Stories
+];
+
+/// The module name in a ~PSP header (0x0A, 28 bytes, psdevwiki "~PSP"), if `data` is one.
+pub fn encrypted_name(data: &[u8]) -> Option<String> {
+    if !data.starts_with(b"~PSP") {
+        return None;
+    }
+    let raw = data.get(0x0A..0x26)?;
+    Some(String::from_utf8_lossy(raw.split(|&x| x == 0).next().unwrap_or(&[])).into_owned())
+}
+
 pub fn is_system_module(path: &str) -> bool {
     if path.to_ascii_lowercase().starts_with("flash0:") {
         return true;
@@ -121,7 +142,8 @@ fn load_bytes(c: &mut Ctx, data: &[u8], path: &str) -> u32 {
             uid
         }
         Err(super::loader::LoadError::Elf(crate::elf::ElfError::Encrypted)) => {
-            c.k.write_tty(&format!("[kumquat] {path}: encrypted module (~PSP): not loaded\n"));
+            let name = encrypted_name(data).unwrap_or_default();
+            c.k.write_tty(&format!("[kumquat] {path}: encrypted module (~PSP) {name:?}: not loaded\n"));
             UNSUPPORTED_PRX_TYPE
         }
         Err(super::loader::LoadError::NoMemory) => NO_MEMORY,
@@ -148,6 +170,10 @@ fn sceKernelLoadModuleByID(c: &mut Ctx) {
     let Some((path, data)) = super::io::read_fd_rest(c, fd) else { return c.ret(ERRNO_INVALID_FILE_DESCRIPTOR) };
     if is_system_module(&path) {
         let uid = hle_module(c, &path);
+        return c.ret(uid);
+    }
+    if let Some(name) = encrypted_name(&data).filter(|n| SYSTEM_MODULE_NAMES.contains(&n.as_str())) {
+        let uid = hle_module(c, &name);
         return c.ret(uid);
     }
     let r = load_bytes(c, &data, &path);
