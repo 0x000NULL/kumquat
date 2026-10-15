@@ -372,6 +372,61 @@ fn plain(c: &mut Cpu, m: &mut Memory, o: &Op) -> u64 {
     }
 }
 
+/// A coprocessor operation's result as a handler's.
+#[inline(always)]
+fn done(r: Result<(), (Exc, u32)>) -> u64 {
+    match r {
+        Ok(()) => NEXT,
+        Err((exc, addr)) => fault(exc, addr),
+    }
+}
+
+// The FPU and VFPU straight to `execute`'s own functions (they read no pc but to report a
+// fault, at the instruction): Burnout's race is ~38% of these. Their branches end blocks.
+fn cop1(c: &mut Cpu, _: &mut Memory, o: &Op) -> u64 {
+    done(c.cop1_op(o.raw, (o.rs & 31) as usize, (o.rt & 31) as usize, o.a))
+}
+
+fn cop2(c: &mut Cpu, _: &mut Memory, o: &Op) -> u64 {
+    // No branch reaches here (BVF/BVT end blocks), so there is no target.
+    done(c.cop2(o.raw, (o.rt & 31) as usize, o.a, 0))
+}
+
+fn vfpu(c: &mut Cpu, _: &mut Memory, o: &Op) -> u64 {
+    done(c.vfpu_op(o.raw, o.a))
+}
+
+fn vfpu_load(c: &mut Cpu, m: &mut Memory, o: &Op) -> u64 {
+    let base = rs(c, o);
+    done(c.vfpu_mem(m, o.raw, base))
+}
+
+/// A VFPU store writes up to 16 bytes: the rest of the block is checked against memory.
+fn vfpu_store(c: &mut Cpu, m: &mut Memory, o: &Op) -> u64 {
+    match vfpu_load(c, m, o) {
+        NEXT => CHECK,
+        v => v,
+    }
+}
+
+fn lwc1(c: &mut Cpu, m: &mut Memory, o: &Op) -> u64 {
+    let x = rs(c, o).wrapping_add(o.imm);
+    if x & 3 != 0 {
+        return fault(Exc::AdEL, x);
+    }
+    c.fpu.f[(o.rt & 31) as usize] = m.read32(x);
+    NEXT
+}
+
+fn swc1(c: &mut Cpu, m: &mut Memory, o: &Op) -> u64 {
+    let x = rs(c, o).wrapping_add(o.imm);
+    if x & 3 != 0 {
+        return fault(Exc::AdES, x);
+    }
+    m.write32(x, c.fpu.f[(o.rt & 31) as usize]);
+    STORE | (x as u64) << 32
+}
+
 /// `plain` for the instructions that may store.
 fn plain_store(c: &mut Cpu, m: &mut Memory, o: &Op) -> u64 {
     match plain(c, m, o) {
@@ -519,7 +574,14 @@ fn decode(raw: u32, a: u32) -> (Op, Class) {
         0x29 => sh,
         0x2B => sw,
         0x2F => nop,
-        0x2A | 0x2E | 0x38 | 0x39 | 0x3A | 0x3D | 0x3E => plain_store,
+        0x11 => cop1,
+        0x12 => cop2,
+        0x31 => lwc1,
+        0x39 => swc1,
+        0x32 | 0x35 | 0x36 => vfpu_load,
+        0x3A | 0x3D | 0x3E => vfpu_store,
+        0x18 | 0x19 | 0x1B | 0x34 | 0x37 | 0x3C | 0x3F => vfpu,
+        0x2A | 0x2E | 0x38 => plain_store,
         _ => plain,
     };
     let h = if dest == Some(0) { nop } else { h };
@@ -841,12 +903,25 @@ mod tests {
                     _ => 0x1F << 26 | t << 16 | d << 11 | [0x02, 0x03, 0x10, 0x14, 0x18][g.below(5) as usize] << 6 | 0x20,
                 }
             }
-            90..95 => match g.below(5) {
+            90..95 => match g.below(16) {
                 0 => 0x11 << 26 | 0x04 << 21 | t << 16 | g.below(32) << 11, // mtc1
                 1 => 0x11 << 26 | d << 16 | g.below(32) << 11,              // mfc1
                 2 => 0x11 << 26 | 0x10 << 21 | g.below(32) << 16 | g.below(32) << 11 | g.below(32) << 6, // add.s
                 3 => 0x11 << 26 | 0x08 << 21 | g.below(4) << 16 | ((g.below(40) as i32 - 20) as u32 & 0xFFFF), // bc1*
-                _ => 0x12 << 26 | 0x08 << 21 | g.below(8) << 18 | g.below(4) << 16 | 3, // bvf/bvt
+                4 => 0x12 << 26 | 0x08 << 21 | g.below(8) << 18 | g.below(4) << 16 | 3, // bvf/bvt
+                5 => 0x12 << 26 | 0x07 << 21 | t << 16 | g.below(0x100),    // mtv/mtvc
+                6 => 0x12 << 26 | 0x03 << 21 | d << 16 | g.below(0x100),    // mfv/mfvc
+                // lv.s, lv.q, sv.s, sv.q (and lvl/lvr, svl/svr) into DATA, now and then into the code.
+                7..12 => {
+                    let op = [0x32, 0x36, 0x35, 0x3A, 0x3E][g.below(5) as usize];
+                    let base = if op >= 0x3A && g.below(4) == 0 { 30 } else { 29 };
+                    let off = if base == 30 { 4 * g.below(WORDS) } else { g.below(0x400) } & 0xFFFC;
+                    // Misaligned quads fault (the same in both).
+                    let off = if op == 0x36 || op == 0x3E { if g.below(8) == 0 { off } else { off & !0xF } } else { off };
+                    op << 26 | base << 21 | g.below(32) << 16 | off | g.below(4)
+                }
+                // The VFPU's operate spaces, any function and fields (undefined ones fault alike).
+                _ => [0x18, 0x19, 0x1B, 0x34, 0x37, 0x3C, 0x3F][g.below(7) as usize] << 26 | (g.next() & 0x03FF_FFFF),
             },
             95..97 => g.below(0x10000) << 6 | (0x0C + g.below(2)), // syscall, break
             _ => 0,
@@ -854,7 +929,52 @@ mod tests {
     }
 
     fn state(c: &Cpu) -> impl PartialEq + std::fmt::Debug {
-        (c.r, c.hi, c.lo, c.pc, c.next_pc, c.retired, c.ll, c.fpu.f, c.fpu.fcr31, c.vfpu.cc)
+        (
+            c.r,
+            c.hi,
+            c.lo,
+            c.pc,
+            c.next_pc,
+            c.retired,
+            c.ll,
+            c.fpu.f,
+            c.fpu.fcr31,
+            c.vfpu.cc,
+            (c.vfpu.m, c.vfpu.pfxs, c.vfpu.pfxt, c.vfpu.pfxd, c.vfpu.rng),
+        )
+    }
+
+    /// An sv.q that overwrites the next four instructions of its own block: they run as
+    /// written (four `addiu r2`), not as decoded (`addiu r1`).
+    #[test]
+    fn a_vfpu_store_into_its_block_is_seen() {
+        let mut mem = Memory::new();
+        let addiu = |r: u32| 0x2400_0001 | r << 21 | r << 16;
+        // sv.q C000, 16(r30), then seven addiu r1.
+        mem.write32(CODE, 0x3E << 26 | 30 << 21 | 16);
+        for k in 1..8 {
+            mem.write32(CODE + 4 * k, addiu(1));
+        }
+        let mut plain = Cpu::default();
+        plain.r[30] = CODE;
+        plain.vfpu.m[0][..4].fill(addiu(2));
+        plain.jump(CODE);
+        let mut cached = plain.clone();
+        cached.set_cached(true);
+        let (mut pm, mut cm) = (mem.clone(), mem);
+        // Twice: the second run finds the block built and current.
+        for _ in 0..2 {
+            for (c, m) in [(&mut plain, &mut pm), (&mut cached, &mut cm)] {
+                c.r[1] = 0;
+                c.r[2] = 0;
+                c.jump(CODE);
+                // The block runs on through the zero words (nops) to its 32 instructions,
+                // and runs only when all of it fits the budget.
+                c.run(m, 32);
+            }
+            assert_eq!((plain.r[1], plain.r[2]), (3, 4));
+            assert_eq!(state(&plain), state(&cached));
+        }
     }
 
     /// The cached interpreter against the plain one on random programs: every stop, the CPU
