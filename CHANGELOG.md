@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.0.0 — not yet tagged
+## v1.0.0 — 2026-10-15
 
 Kumquat's first public release; there is no public v0.x.
 
