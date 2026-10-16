@@ -38,7 +38,8 @@ PACKAGE_FILES = ["README.md", "LICENSE", "QUICKSTART.md", "CHANGELOG.md"]
 # checkpoint, or a titles.rs test; docs/COMPAT.md has the detail).
 STATUS = {
     "lumines": ("in-game", "puzzle play from the menu; a save survives a restart"),
-    "patapon": ("menus", "menus and the intro movie; stops at the pact screen"),
+    "patapon": ("menus", "menus and the intro movie"),
+    "patapon-ingame": ("in-game", "the first mission on the beat to MISSION COMPLETE; a save survives a restart"),
     "ridgeracer": ("menus", "the title screen; a driver profile is created and saved, then World Tours and machine selection"),
     "ratchet": ("in-game", "New Game's flight to Pokitaru, then Ratchet on the beach with the pause menu"),
     "burnout": ("in-game", "a new profile saved and loaded after a restart, then the first World Tour race"),
