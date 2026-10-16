@@ -1,0 +1,29 @@
+# Patapon with a memory stick, past the pact screen: patapon-newgame.toml's NEW GAME and intro
+# movie, then the "To those who seeketh earthend" pact. The pact is a cursor screen: the d-pad (or
+# the stick) moves the quill, about 5 px a game frame from about (390, 175), and CROSS signs only
+# while the quill is on the "Sign" plate (x 200-280, y 220-243, from the game's own check at
+# 0x089782c8). This puts it at (240, 230), signs, and the drum scene follows by frame ~6200.
+[[step]]
+at = 1250
+buttons = ["UP"]
+frames = 4
+
+[[step]]
+at = 1300
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 5300
+buttons = ["DOWN", "LEFT"]
+frames = 22
+
+[[step]]
+at = 5322
+buttons = ["LEFT"]
+frames = 38
+
+[[step]]
+at = 5420
+buttons = ["CROSS"]
+frames = 6
