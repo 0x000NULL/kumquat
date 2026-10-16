@@ -40,15 +40,16 @@ image = "Patapon (USA).chd"
 id = "UCUS98711"
 input = "patapon-ingame.toml"
 ms = true
-# Post-1.0 (awaiting review): the pact signed, the drum scene, the first mission (the flag-bearer
-# after the PONs, the march with its combo), MISSION COMPLETE, and the save prompt in Patapolis.
+# Post-1.0 (reviewed 2026-10-16; regression goldens): the pact signed, the drum scene, the first
+# mission (the flag-bearer after the PONs, the march with its combo; the 1-px white frame is the
+# game's camera-mode border), MISSION COMPLETE, and the save prompt in Patapolis.
 shot = [
-    { frame = 5500, name = "pact-signed" },
-    { frame = 6200, name = "drum" },
-    { frame = 10200, name = "mission-take-this-drum" },
-    { frame = 13200, name = "mission-march" },
-    { frame = 20100, name = "mission-complete" },
-    { frame = 25100, name = "save-prompt" },
+    { frame = 5500, name = "pact-signed", hash = "d7a4bdd680c05e89" },
+    { frame = 6200, name = "drum", hash = "7fba3f2ca1b818fb" },
+    { frame = 10200, name = "mission-take-this-drum", hash = "aa3b6de248a208ec" },
+    { frame = 13200, name = "mission-march", hash = "13be1315840ceb8c" },
+    { frame = 20100, name = "mission-complete", hash = "97bd724d6b81ee16" },
+    { frame = 25100, name = "save-prompt", hash = "bff37142aa754380" },
 ]
 
 [[title]]
