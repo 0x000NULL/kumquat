@@ -35,6 +35,23 @@ shot = [
 ]
 
 [[title]]
+name = "patapon-ingame"
+image = "Patapon (USA).chd"
+id = "UCUS98711"
+input = "patapon-ingame.toml"
+ms = true
+# Post-1.0 (awaiting review): the pact signed, the drum scene, the first mission (the flag-bearer
+# after the PONs, the march with its combo), MISSION COMPLETE, and the save prompt in Patapolis.
+shot = [
+    { frame = 5500, name = "pact-signed" },
+    { frame = 6200, name = "drum" },
+    { frame = 10200, name = "mission-take-this-drum" },
+    { frame = 13200, name = "mission-march" },
+    { frame = 20100, name = "mission-complete" },
+    { frame = 25100, name = "save-prompt" },
+]
+
+[[title]]
 name = "ridgeracer"
 image = "Ridge Racer (USA) (En,Fr,De,Es,It).chd"
 id = "ULUS10001"

@@ -350,6 +350,67 @@ fn patapon_new_game_plays_the_intro_movie() {
     assert!(colours.len() > 200, "frame 3000 has {} colours: not a movie frame", colours.len());
 }
 
+/// Post-1.0: Patapon's in-game save (deferred from M6 behind the pact screen). With
+/// tests/inputs/patapon-ingame.toml on a fresh stick the game plays its first mission, takes the
+/// name, and saves from the obelisk ("Save the adventure?" Yes) to UCUS98711_DATA01. A second
+/// boot that picks CONTINUE loads it (savedata mode 4) into Patapolis; an empty stick loads
+/// nothing and shows another screen.
+#[test]
+fn patapon_save_survives_a_restart() {
+    let Some(dir) = kumquat_test::roms_dir() else { return };
+    let path = dir.join("Patapon (USA).chd");
+    assert!(path.exists(), "KUMQUAT_ROMS is set but {} is missing", path.display());
+    let script =
+        kumquat_test::InputScript::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/inputs/patapon-ingame.toml"))
+            .unwrap();
+    let tmp = std::env::temp_dir().join(format!("kumquat-patapon-save-{}", std::process::id()));
+    let (ms, empty) = (tmp.join("saved"), tmp.join("empty"));
+    std::fs::create_dir_all(&ms).unwrap();
+    std::fs::create_dir_all(&empty).unwrap();
+
+    let mut psp = kumquat_test::open(&path).unwrap();
+    psp.kernel.io.ms_root = Some(ms.clone());
+    for f in 1..=25600 {
+        psp.kernel.buttons = script.buttons(f - 1).unwrap();
+        psp.run_frame();
+    }
+    let save = ms.join("PSP/SAVEDATA/UCUS98711_DATA01");
+    let saved = ["PARAM.SFO", "SECURE.BIN", "ICON0.PNG"].map(|n| save.join(n).is_file());
+
+    // The second boot: CROSS at the title (CONTINUE is selected), then at PUSH ANY BUTTON.
+    let cross = kumquat_test::button_bit("CROSS").unwrap();
+    let boot = |stick: &std::path::Path| {
+        let mut psp = kumquat_test::open(&path).unwrap();
+        psp.kernel.io.ms_root = Some(stick.to_path_buf());
+        psp.kernel.trace = Some(Vec::new());
+        let mut loaded = false;
+        for f in 1..=2400 {
+            psp.kernel.buttons = if (1300..1304).contains(&f) || (1600..1604).contains(&f) { cross } else { 0 };
+            psp.run_frame();
+            if f % 100 == 0 {
+                // The full trace is large; keep only whether the save was loaded.
+                let t = psp.kernel.trace.as_mut().unwrap();
+                loaded |= t.iter().any(|l| l.contains("savedata mode 4 UCUS98711_DATA01: 0x0"));
+                t.clear();
+            }
+        }
+        (psp, loaded)
+    };
+    let (again, loaded) = boot(&ms);
+    let (fresh, fresh_loaded) = boot(&empty);
+    std::fs::remove_dir_all(&tmp).ok();
+    assert!(psp.exit().is_none() && again.exit().is_none(), "Patapon stopped");
+    assert!(psp.kernel.missing.is_empty(), "missing NIDs: {:?}", psp.kernel.missing);
+    assert_eq!(saved, [true, true, true], "no save (PARAM.SFO, SECURE.BIN, ICON0.PNG) in {}", save.display());
+    assert!(loaded, "the second boot did not load the save");
+    assert!(!fresh_loaded, "an empty stick loaded a save");
+    assert_ne!(
+        kumquat_test::frame_hash(&again),
+        kumquat_test::frame_hash(&fresh),
+        "the saved stick shows the same screen as an empty one"
+    );
+}
+
 /// M6 side thread: Ratchet & Clank reaches the Pokitaru beach with Ratchet on it. The game
 /// unloads its front-end module before the level and sizes the level's heap from what is then
 /// free; sceKernelUnloadModule kept the module's 2.8 MB, the HUD's buffer came back NULL, and a

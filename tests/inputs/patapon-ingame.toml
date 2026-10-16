@@ -1,0 +1,1350 @@
+# Patapon on a fresh memory stick, from NEW GAME to the first save (generated; each command on the
+# game's beat). patapon-pact.toml's steps (NEW GAME, the intro movie, the pact signed), then:
+# - 9010-10380: CIRCLE (PON) on every beat (30 frames, in phase from 9005 to 9020; 9000 and
+#   9025 are "Your timing's off"): the world lights up and the flag-bearer gives the drum.
+# - 12410-: SQUARE SQUARE SQUARE CIRCLE (PATA PATA PATA PON, the march) every other measure, 51
+#   times: the first mission ("Patapons Come Home"), the Yaripons, the Zigotons and the monster;
+#   MISSION COMPLETE by ~20100.
+# - 22000-: UP then CROSS every 4 beats through the feast: "Is Kami okay for your name?" (No by
+#   default; No opens the OSK, whose HLE gives back "Kami") answered Yes by ~24300.
+# - 24400-24940: CROSS through the dialogue to the obelisk; 25030 SELECT (Save); 25200 UP, 25230
+#   CROSS: "Save the adventure?" Yes. UCUS98711_DATA01 is written by ~25400.
+[[step]]
+at = 1250
+buttons = ["UP"]
+frames = 4
+
+[[step]]
+at = 1300
+buttons = ["CROSS"]
+frames = 4
+
+[[step]]
+at = 5300
+buttons = ["DOWN", "LEFT"]
+frames = 22
+
+[[step]]
+at = 5322
+buttons = ["LEFT"]
+frames = 38
+
+[[step]]
+at = 5420
+buttons = ["CROSS"]
+frames = 6
+
+[[step]]
+at = 9010
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9040
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9070
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9100
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9250
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9280
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9310
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9340
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9490
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9520
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9550
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9580
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9730
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9760
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9790
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9820
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9970
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10000
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10030
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10060
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10210
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10240
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10270
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10300
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10450
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10480
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10510
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10540
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10690
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10720
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10750
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10780
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10930
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10960
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10990
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 11020
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 11170
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 11200
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 11230
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 11260
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9130
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9160
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9190
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9220
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9370
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9400
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9430
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9460
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9610
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9640
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9670
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9700
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9850
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9880
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9910
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 9940
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10090
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10120
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10150
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10180
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10330
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10360
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10390
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10420
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10570
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10600
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10630
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10660
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10810
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10840
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10870
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 10900
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 11050
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 11080
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 11110
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 11140
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 11290
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 11320
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 11350
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 11380
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 12410
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 12440
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 12470
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 12500
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 12650
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 12680
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 12710
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 12740
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 12890
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 12920
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 12950
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 12980
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 13130
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 13160
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 13190
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 13220
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 13370
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 13400
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 13430
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 13460
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 13610
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 13640
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 13670
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 13700
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 13850
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 13880
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 13910
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 13940
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 14090
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 14120
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 14150
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 14180
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 14330
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 14360
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 14390
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 14420
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 14570
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 14600
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 14630
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 14660
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 14810
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 14840
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 14870
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 14900
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 15050
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 15080
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 15110
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 15140
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 15290
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 15320
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 15350
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 15380
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 15530
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 15560
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 15590
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 15620
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 15770
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 15800
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 15830
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 15860
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 16010
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 16040
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 16070
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 16100
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 16250
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 16280
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 16310
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 16340
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 16490
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 16520
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 16550
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 16580
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 16730
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 16760
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 16790
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 16820
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 16970
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 17000
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 17030
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 17060
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 17210
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 17240
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 17270
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 17300
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 17450
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 17480
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 17510
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 17540
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 17690
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 17720
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 17750
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 17780
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 17930
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 17960
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 17990
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 18020
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 18170
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 18200
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 18230
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 18260
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 18410
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 18440
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 18470
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 18500
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 18650
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 18680
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 18710
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 18740
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 18890
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 18920
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 18950
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 18980
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 19130
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 19160
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 19190
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 19220
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 19370
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 19400
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 19430
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 19460
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 19610
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 19640
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 19670
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 19700
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 19850
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 19880
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 19910
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 19940
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 20090
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 20120
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 20150
+buttons = ["SQUARE"]
+frames = 3
+
+[[step]]
+at = 20180
+buttons = ["CIRCLE"]
+frames = 3
+
+[[step]]
+at = 22000
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 22030
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 22120
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 22150
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 22240
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 22270
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 22360
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 22390
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 22480
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 22510
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 22600
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 22630
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 22720
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 22750
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 22840
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 22870
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 22960
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 22990
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 23080
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 23110
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 23200
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 23230
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 23320
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 23350
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 23440
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 23470
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 23560
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 23590
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 23680
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 23710
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 23800
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 23830
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 23920
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 23950
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 24040
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 24070
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 24160
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 24190
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 24400
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 24460
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 24520
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 24580
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 24640
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 24700
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 24760
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 24820
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 24880
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 24940
+buttons = ["CROSS"]
+frames = 3
+
+[[step]]
+at = 25030
+buttons = ["SELECT"]
+frames = 3
+
+[[step]]
+at = 25200
+buttons = ["UP"]
+frames = 3
+
+[[step]]
+at = 25230
+buttons = ["CROSS"]
+frames = 3
