@@ -2,7 +2,7 @@
 
 **Status: FROZEN 2026-10-14 (agreed by iOS and Android).** Reviewed by the iOS and Android
 apps; their amendments are folded in (marked "(review)"), and both
-gave a final yes on 534dc23 with two changes made here: the fixed host-error table and the
+gave a final yes on 36fd659 with two changes made here: the fixed host-error table and the
 live-stick rule. Any change from here is a new CORE-ABI revision. The
 plan called this "the v1.5 save-directory draft"; v1.5 went to Starfruit (frozen 2026-10-14), so
 Kumquat's additions are **v1.6**.

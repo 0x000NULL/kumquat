@@ -79,7 +79,7 @@ fn a_bad_state_leaves_the_machine_alone() {
     assert!(psp.load_state(&s).is_err());
 }
 
-/// The size and cost of a state, for PROGRESS (printed with --nocapture).
+/// The size and cost of a state, for the record (printed with --nocapture).
 #[test]
 fn state_size() {
     let Some(dir) = kumquat_test::roms_dir() else { return };

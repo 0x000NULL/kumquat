@@ -1,0 +1,150 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  # A manual run builds every package and uploads them as workflow artifacts; only a tag
+  # publishes a GitHub release.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux build dependencies (ALSA for cpal, udev for gilrs)
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev libudev-dev
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo test (core, FFI, frontend, own programs)
+        env:
+          KUMQUAT_TESTS_REQUIRED: "1"
+        run: cargo test --locked -p kumquat-core -p kumquat-ffi -p kumquat-frontend -p kumquat-test
+
+  build:
+    name: build ${{ matrix.name }}
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: zip
+          - name: linux-x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            archive: tar
+          - name: macos-x64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            archive: tar
+          - name: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            archive: tar
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev libudev-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Keep build paths out of the binary
+        shell: bash
+        run: |
+          home="${CARGO_HOME:-$HOME/.cargo}"
+          ws="$GITHUB_WORKSPACE"
+          if [ "$RUNNER_OS" = "Windows" ]; then home="$(cygpath -w "$home")"; ws="$(cygpath -w "$ws")"; fi
+          echo "RUSTFLAGS=--remap-path-prefix=$home=cargo --remap-path-prefix=$ws=kumquat" >> "$GITHUB_ENV"
+      - name: Build the player
+        run: cargo build --locked --profile dist -p kumquat-frontend --target ${{ matrix.target }}
+      - name: Stage the package
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkg="kumquat-${GITHUB_REF_NAME}-${{ matrix.name }}"
+          mkdir -p "dist/$pkg"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp "target/${{ matrix.target }}/dist/kumquat.exe" "dist/$pkg/"
+          else
+            cp "target/${{ matrix.target }}/dist/kumquat" "dist/$pkg/"
+          fi
+          cp README.md LICENSE NOTICE QUICKSTART.md CHANGELOG.md "dist/$pkg/"
+          echo "PKG=$pkg" >> "$GITHUB_ENV"
+      - name: Archive (zip)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: Compress-Archive -Path "dist/$env:PKG" -DestinationPath "dist/$env:PKG.zip"
+      - name: Archive (tar.gz)
+        if: matrix.archive == 'tar'
+        shell: bash
+        run: tar -C dist -czf "dist/$PKG.tar.gz" "$PKG"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: GitHub release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Checksums (<asset>.sha256 beside each package)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd assets
+          for f in *.zip *.tar.gz; do sha256sum -- "$f" > "$f.sha256"; done
+          cat *.sha256
+      - name: The mobile apps' golden program (tests/roms/bin/hello.pbp, with its NOTICE and LICENSE)
+        # hello.pbp is committed and pinned by tests/roms/bin/MANIFEST (own_roms_are_current) and
+        # by kumquat-ffi/tests/abi.rs (its frame and game_id), so a release ships what CI tested.
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp tests/roms/bin/hello.pbp assets/hello.pbp
+          cp tests/roms/bin/hello.NOTICE.txt assets/hello.pbp.NOTICE.txt
+          cp LICENSE assets/LICENSE.txt
+          cp NOTICE assets/NOTICE.txt
+          (cd assets && for f in hello.pbp hello.pbp.NOTICE.txt LICENSE.txt NOTICE.txt; do sha256sum -- "$f" > "$f.sha256"; done && cat hello.pbp.sha256)
+      - name: Release notes for this tag (its CHANGELOG section)
+        shell: bash
+        run: |
+          set -euo pipefail
+          awk -v tag="$GITHUB_REF_NAME" '
+            /^## / { on = ($2 == tag) }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then echo "No CHANGELOG section for $GITHUB_REF_NAME" > notes.md; fi
+          cat notes.md
+      - uses: softprops/action-gh-release@v3
+        with:
+          name: Kumquat ${{ github.ref_name }}
+          body_path: notes.md
+          files: assets/*
+          fail_on_unmatched_files: true
