@@ -1,5 +1,13 @@
 # Kumquat
 
+Kumquat is a PlayStation Portable (PSP) emulator for Windows, macOS and Linux, part of Fruit Basket: 14 console emulators and one launcher; no firmware needed.
+
+<img src="docs/media/hero.gif" alt="Kumquat running Lumines" width="480">
+
+[![Download the Fruit Basket launcher](https://img.shields.io/badge/download-Fruit%20Basket%20launcher-c0392b)](https://projects.ethanaldrich.net/fruit-basket/launcher/)
+
+Or download Kumquat alone: https://projects.ethanaldrich.net/fruit-basket/kumquat/ · Compatibility list: https://projects.ethanaldrich.net/fruit-basket/kumquat/compat.txt.html
+
 Fruit Basket No. 14: a from-scratch PlayStation Portable emulator in Rust. No firmware, ever:
 Kumquat's own kernel answers every system call a game makes, found by NID.
 
