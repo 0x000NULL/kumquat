@@ -3,20 +3,20 @@
 Kumquat is a PlayStation Portable emulator, Fruit Basket No. 14. It has its own library, a pause
 panel, save-state slots, fast-forward and resume where you left off (rewind is opt-in). It plays
 UMD images: an `.iso`, a `.cso` (CISO v1) or a `.chd` (as `chdman createdvd` or `createcd` makes
-it), and DRM-free `EBOOT.PBP` games and homebrew. No firmware file is needed, ever: Kumquat runs
-its own kernel. Games whose only executable is encrypted do not boot.
+it), and DRM-free `EBOOT.PBP` games and homebrew. You don't need a firmware file, because Kumquat
+runs its own kernel. Games whose only executable is encrypted do not boot.
 
 ## Run it
 
-- **Windows**: unzip, then double-click `kumquat.exe` or run it from a terminal.
-- **macOS** (x64 and arm64): run `tar xzf kumquat-*.tar.gz`, then `./kumquat`.
+- Windows: unzip, then double-click `kumquat.exe` or run it from a terminal.
+- macOS (x64 and arm64): run `tar xzf kumquat-*.tar.gz`, then `./kumquat`.
   - The binary isn't notarised, so the first launch may need *System Settings › Privacy &
     Security › Open Anyway*.
-- **Linux**: run `tar xzf kumquat-*.tar.gz`, then `./kumquat`. It needs ALSA (`libasound2`) and
-  an X11 or XWayland display.
+- Linux: run `tar xzf kumquat-*.tar.gz`, then `./kumquat`. It needs ALSA (`libasound2`) and an X11
+  or XWayland display.
 
-With no arguments the **library** opens. Add your game folder in *Settings › System*, or give it
-on the command line:
+If you run it with no arguments, the library opens. Add your game folder in *Settings › System*,
+or give it on the command line:
 
 ```
 kumquat --library "D:\Games\PSP"
@@ -45,9 +45,9 @@ state, F7 load state, F2 the states screen, F4 reset, F11 full screen, F12 scree
 ## Files
 
 The memory stick is one folder for every game, `<data dir>/kumquat/ms0` (`%APPDATA%\kumquat\ms0`
-on Windows), laid out as a real stick's: saves are `PSP/SAVEDATA/<game><save>/`, so a save folder
-copied from or to a PSP or the Fruit Basket apps works. Save states sit beside the game as
-`<game>.s<N>.state`, each with a picture; slot 9 is the resume point. A save state never rolls the
+on Windows), laid out like a real stick. Saves are `PSP/SAVEDATA/<game><save>/`, so a save folder
+copied from or to a PSP or the Fruit Basket apps works. Save states go next to the game as
+`<game>.s<N>.state`, each with a picture. Slot 9 is the resume point. A save state never rolls the
 memory stick back.
 
 ## What runs
