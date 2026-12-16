@@ -20,7 +20,7 @@
   * The general Microsoft RIFF/WAVE `smpl` chunk definition.
 * **Not consulted:** No PSP emulator source of any kind, and no Sony SDK material.
 * **Python models:** Every worked example was computed by a Python model built from this document, run
-  with `python -I`. The model lives in the session scratchpad and is not part of this deliverable.
+  with `python -I`. The model is not in this repository.
 * **Companion files:** `atrac3plus-tables.md` (all large tables and every prefix codebook) and `psmf-audio.md`.
 
 Every fact carries a source tag:
