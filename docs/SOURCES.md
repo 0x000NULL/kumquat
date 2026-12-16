@@ -4,6 +4,10 @@ Kumquat is written from public documentation, the open SDK, and observed behavio
 programs. This file records every source used, every third-party crate, and every exposure.
 Keep it current.
 
+Most of the code is written by an AI coding agent. The lists below are the rules it worked
+under: what it could open and what it could not. They cover what was read while the code was
+written. What a model saw in training can't be checked the same way.
+
 ## Off-limits (never read, diffed or run for comparison)
 
 - PPSSPP, including pspautotests' expected outputs where PPSSPP generated them

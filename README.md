@@ -19,6 +19,15 @@ Kumquat is written from are in `docs/SOURCES.md`. The C ABI the Fruit Basket app
 cargo run --release -p kumquat-frontend -- --headless --frames 60 --dump out.png <game.iso|.cso|.chd|EBOOT.PBP>
 ```
 
+## How it's built
+
+Most of this code is written by an AI coding agent. I set the rules it works under and the
+documents it can use. I write some of the code myself and review the rest. I test the builds by
+hand and decide what ships. `docs/SOURCES.md` lists what it's written from, and
+`docs/COMPAT.md` lists what was tested.
+
+## Licence
+
 MIT licensed (see `LICENSE`), apart from the vendored H.264 decoder in `vendor/` (BSD-2-Clause).
 The Fruit Basket and Kumquat names, marks and icons are not covered by the MIT License. See
 `NOTICE`.
