@@ -10,7 +10,7 @@
 //! beside the image. A state does not hold it (`Psp::load_state` keeps the stick in use), so
 //! loading a slot never rolls a save back.
 //!
-//! Slot files (basket-app's format, `docs/CLEAN-ROOM.md`): magic `KMQT`, the header's
+//! Slot files (basket-app's format, `docs/SOURCES.md`): magic `KMQT`, the header's
 //! `core_ver` is [`STATE_VERSION`], the picture is the 240x136 BGR555 copy, and the body is the
 //! core's state (`KQST`, ~36 MB, mostly RAM) deflated with zlib framing ([`pack_state`]).
 

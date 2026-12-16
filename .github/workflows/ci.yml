@@ -29,9 +29,9 @@ jobs:
         run: |
           python3 --version
           python3 scripts/site-data.py --self-test
-      # No public test suite is pinned yet (scripts/fetch-tests.sh, docs/CLEAN-ROOM.md), so there
+      # No public test suite is pinned yet (scripts/fetch-tests.sh, docs/SOURCES.md), so there
       # is nothing to cache; once one is, cache $RUNNER_TEMP/kumquat-tests keyed on the pins.
-      - name: Test programs (pinned public suites; none yet, see docs/CLEAN-ROOM.md)
+      - name: Test programs (pinned public suites; none yet, see docs/SOURCES.md)
         run: sh scripts/fetch-tests.sh "$RUNNER_TEMP/kumquat-tests"
       - name: cargo test
         env:

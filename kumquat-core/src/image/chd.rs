@@ -1,5 +1,5 @@
 //! CHD images (MAME's "Compressed Hunks of Data"), read through the `chd` crate (pure Rust,
-//! BSD-3-Clause; CLEAN-ROOM) behind [`SectorSource`], with the cargo feature `chd` (off by
+//! BSD-3-Clause; SOURCES) behind [`SectorSource`], with the cargo feature `chd` (off by
 //! default, so the core stays dependency-free). Used by kumquat-test (files) and kumquat-ffi (the
 //! apps' read callbacks). Fig's `fig-test/src/chd.rs` is the pattern.
 //!

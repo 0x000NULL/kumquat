@@ -1,6 +1,6 @@
 //! The Allegrex interpreter: MIPS32 plus the Allegrex extras, with the FPU (COP1) and the VFPU
 //! (COP2) in their own files. Sources: the MIPS32 manuals and the public Allegrex documentation
-//! (docs/CLEAN-ROOM.md). Started from a copy of Fig's R3000A (fig-core/src/cpu, Fig 98daaca),
+//! (docs/SOURCES.md). Started from a copy of Fig's R3000A (fig-core/src/cpu, Fig 98daaca),
 //! which supplied the pipeline model and the instruction skeleton.
 //!
 //! Pipeline model: `pc` is the instruction about to run and `next_pc` the one after it, so a

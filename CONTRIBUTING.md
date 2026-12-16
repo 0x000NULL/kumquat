@@ -5,12 +5,12 @@ fruits share its layout. Fig (PlayStation) was the template for the workspace, t
 CI, the docs, releases, the FFI and the desktop frontend, and the model for a high-level-emulated
 kernel. Starfruit (Nintendo 64) started at the same time from its own copy of Fig's CPU, and the
 two share no code. `docs/COMPAT.md` lists every test program and title with its result,
-`docs/CLEAN-ROOM.md` records the sources, crates and exposures, and `docs/HLE.md` lists every
+`docs/SOURCES.md` records the sources, crates and exposures, and `docs/HLE.md` lists every
 module and NID implemented, with its status.
 
 ## Ground rules
 
-- Kumquat is clean-room. It's written from psdevwiki's PSP pages, the open pspsdk headers and
+- Kumquat is written from psdevwiki's PSP pages, the open pspsdk headers and
   samples (BSD) as an SDK and API description, uofw as documentation of behaviour only (never copy
   code; record each use), the MIPS32 manuals and public Allegrex/VFPU documentation, the
   CSO/PBP/PRX/ELF/SFO/PMF format documents, test-program sources (licence checked and recorded)
@@ -26,15 +26,15 @@ module and NID implemented, with its status.
 - Encrypted executables (`~PSP`): a non-empty plain `BOOT.BIN` is loaded when present. An
   encrypted-only title is logged in `docs/COMPAT.md` and does not boot. A decrypter (the reserved
   cargo feature `prx-decrypt`) is deferred until a clean description of the procedure exists. If
-  it is ever written, it will be written clean-room from psdevwiki's documentation, its decrypted
+  it is ever written, it will be written from psdevwiki's documentation, its decrypted
   bytes will stay in memory only, and no emulator, decrypter or libkirk code will be used. Never
   use the toolchain image's PrxEncrypter, pspdecrypt.h or libpspexploit.
 - ATRAC3 and ATRAC3plus are decoded from the prose specifications in `docs/spec/` (a two-session
-  clean room, `docs/CLEAN-ROOM.md` "Codecs"). Whoever works on the decoders never reads FFmpeg or
+  split, `docs/SOURCES.md` "Codecs"). Whoever works on the decoders never reads FFmpeg or
   any other decoder's code. AVC uses the vendored `rusty_h264-decoder` crate (`vendor/README.md`),
   and text inside `vendor/` keeps its original bytes.
 - The CPU started from a copy of Fig's R3000A (fig `fig-core/src/cpu/`), grown into the Allegrex
-  inside `kumquat-core`. The copy is recorded in `docs/CLEAN-ROOM.md`.
+  inside `kumquat-core`. The copy is recorded in `docs/SOURCES.md`.
 - No per-game hacks without a documented justification in `docs/COMPAT.md`.
 - A milestone is done only when its gate passes headless through `cargo test`. Don't weaken, skip
   or special-case a test. A change that causes a regression doesn't go in.
@@ -122,7 +122,7 @@ scripts/          build-test-roms.sh/.ps1 (Docker, image pinned in rom-toolchain
                   fetch-tests.sh/.ps1 (no public suite pinned yet), bench-m8.sh (the speed gate),
                   gen-atrac3plus-tables.py, nid-names.py, site-data.py (the site's nightly zip and
                   compat.txt; --self-test)
-docs/             CLEAN-ROOM.md, COMPAT.md, HLE.md, ffi-v1.6.md, spec/ (the codec specifications)
+docs/             SOURCES.md, COMPAT.md, HLE.md, ffi-v1.6.md, spec/ (the codec specifications)
 .github/          ci.yml (tests on every push and pull request); release.yml (tests, then four
                   player packages; a tag publishes, a manual run uploads artifacts only)
 ```

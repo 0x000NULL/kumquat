@@ -5,7 +5,7 @@
 //! caller's buffer as stereo s16; `__sceSasCoreWithMix` adds it to what the buffer holds. The
 //! game then plays the buffer through sceAudio (audio.rs), which does the timing.
 //!
-//! Sources (docs/CLEAN-ROOM.md): uofw's `include/sound/lib_sas.h` for the error numbers; the
+//! Sources (docs/SOURCES.md): uofw's `include/sound/lib_sas.h` for the error numbers; the
 //! argument roles as the titles' own calls show them (`--trace-hle`); psx-spx for the ADPCM
 //! filters and for the ADSR1/ADSR2 register layout that `__sceSasSetSimpleADSR` takes. Where
 //! that leaves choices (the curve modes' exact shapes, loop handling, no reverb yet), they are

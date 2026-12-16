@@ -13,7 +13,7 @@ Kumquat has its own kernel that answers every system call a game makes, and it f
 
 `QUICKSTART.md` has the keys, the files it opens and how to run it. `CHANGELOG.md` has what changed, and
 `CONTRIBUTING.md` has building, testing and the project's rules. Compatibility is in `docs/COMPAT.md`, the sources
-Kumquat is written from are in `docs/CLEAN-ROOM.md`, and the C ABI the Fruit Basket apps use is in
+Kumquat is written from are in `docs/SOURCES.md`, and the C ABI the Fruit Basket apps use is in
 `docs/ffi-v1.6.md`.
 
 ```

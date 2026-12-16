@@ -1,5 +1,5 @@
 //! ATRAC3, written from `docs/spec/atrac3.md` and `docs/spec/atrac3-tables.md` alone (the clean
-//! room: docs/CLEAN-ROOM.md "Codecs"). Section numbers below are the spec's.
+//! room: docs/SOURCES.md "Codecs"). Section numbers below are the spec's.
 //!
 //! A frame of `block_align` bytes decodes to 1024 samples a channel: each channel's sound unit
 //! (gain control, tonal components, the subband spectrum) is inverse-quantised into a 1024-line

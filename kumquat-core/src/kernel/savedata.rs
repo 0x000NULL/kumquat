@@ -4,7 +4,7 @@
 //! mode's NO_MEMSTICK result. Where the real utility would ask the player (the LIST modes), the
 //! first fitting name in the game's list is taken. Secure files are kept as written (plain): the
 //! directory is Kumquat's own and never goes back to a PSP. Result numbers are from uofw's
-//! `include/utility/utility_savedata.h` (documentation only, CLEAN-ROOM).
+//! `include/utility/utility_savedata.h` (documentation only, SOURCES).
 
 use std::fs;
 use std::path::PathBuf;

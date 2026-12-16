@@ -4,8 +4,8 @@
 #   sh scripts/fetch-tests.sh <tests dir>
 #
 # No public suite is fetched yet: the candidates' licences were checked at M0
-# (docs/CLEAN-ROOM.md "Test suites"), and none is used before its ruling. Each one added here is
-# pinned (a release SHA-256 or a commit) and recorded in CLEAN-ROOM with its licence.
+# (docs/SOURCES.md "Test suites"), and none is used before its ruling. Each one added here is
+# pinned (a release SHA-256 or a commit) and recorded in SOURCES with its licence.
 set -eu
 DIR="$1"
 mkdir -p "$DIR"

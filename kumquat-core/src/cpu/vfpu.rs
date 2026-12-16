@@ -1,6 +1,6 @@
 //! The VFPU (COP2): 128 single-precision registers seen as eight 4x4 matrices, with vector and
 //! matrix operations, operand prefixes and a 6-bit condition register. Sources: the public
-//! Allegrex/VFPU documentation (docs/CLEAN-ROOM.md); encodings were confirmed against the pinned
+//! Allegrex/VFPU documentation (docs/SOURCES.md); encodings were confirmed against the pinned
 //! toolchain's assembler (psp-as/psp-objdump, binutils) by assembling and dumping each form, and
 //! the matrix-product orientation against the pspsdk's (BSD) libgum, whose `vmmul.q M100, M300,
 //! M000` is the column-major product current x new.

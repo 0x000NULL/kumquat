@@ -3,7 +3,7 @@
 ## Provenance
 
 * **Date:** 2026-10-13
-* **Written for:** Kumquat (a PSP emulator in Rust), spec author of a two-session clean room approved on 2026-10-13.
+* **Written for:** Kumquat (a PSP emulator in Rust), spec author of a two-session split approved on 2026-10-13.
 * **Statement:** Prose specification written from behavioural reading; contains no source code.
 * **Primary reference:** FFmpeg n7.1, commit b08d7969c550a804a59511c7b83f2dd8cc0499b8 (LGPL-2.1). I read its behaviour in
   libavcodec/atrac.c, atrac.h, atrac3plus.c, atrac3plus.h, atrac3plus_data.h, atrac3plusdec.c and

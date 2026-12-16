@@ -16,7 +16,7 @@ use std::collections::VecDeque;
 
 pub const RATE: u64 = 44_100;
 
-// Error numbers from uofw's include/audio.h (documentation, CLEAN-ROOM).
+// Error numbers from uofw's include/audio.h (documentation, SOURCES).
 pub const ERROR_OUTPUT_BUSY: u32 = 0x8026_0002;
 pub const ERROR_INVALID_CH: u32 = 0x8026_0003;
 pub const ERROR_NOT_FOUND: u32 = 0x8026_0005;

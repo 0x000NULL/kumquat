@@ -1,6 +1,6 @@
 //! sceMpeg (pspmpeg.h): the PSMF movie player's library. AVC decodes through rusty_h264-decoder
 //! with the cargo feature `avc` (black frames without it, or when a decode fails); Atrac3+
-//! through Kumquat's clean-room decoder (codec/atrac3plus.rs). Around the decoders:
+//! through Kumquat's own decoder (codec/atrac3plus.rs). Around the decoders:
 //!
 //! - the ring buffer fills through the game's own read callback (sceMpegRingbufferPut runs it
 //!   with thread::call_guest), 2048-byte packets, each an MPEG-2 program-stream pack;
@@ -20,7 +20,7 @@
 //!
 //! Sizes Kumquat reports for its own work areas (MEM_SIZE, the ES sizes) are its own choice:
 //! the game only allocates them. Error numbers are from uofw's `include/video/lib_mpeg.h`
-//! (documentation only, CLEAN-ROOM).
+//! (documentation only, SOURCES).
 #![allow(non_snake_case)]
 
 use std::collections::BTreeMap;

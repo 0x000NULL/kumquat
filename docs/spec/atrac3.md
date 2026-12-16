@@ -4,7 +4,7 @@
 
 - **Status:** Prose specification written from behavioural reading; contains no source code.
 - **Date:** 2026-10-13
-- **Author role:** the spec author of a two-session clean room for Kumquat (the PSP emulator), approved on 2026-10-13.
+- **Author role:** the spec author of a two-session split for Kumquat (the PSP emulator), approved on 2026-10-13.
 - **Reference implementation read (behaviour only):** FFmpeg n7.1, commit `b08d7969c550a804a59511c7b83f2dd8cc0499b8` (LGPL-2.1). Files read:
   - `libavcodec/atrac.c`, `libavcodec/atrac.h`, `libavcodec/atrac3.c`, `libavcodec/atrac3data.h`
   - `libavformat/riff.c`, `libavformat/riffdec.c`, `libavformat/wavdec.c`

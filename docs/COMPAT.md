@@ -15,7 +15,7 @@ Every test program and title with its result. Per-game hacks need a justificatio
 
 ## Public test suites
 
-None used yet (docs/CLEAN-ROOM.md "Test suites").
+None used yet (docs/SOURCES.md "Test suites").
 
 ## Goldens
 
@@ -54,7 +54,7 @@ All eight are CHDs (KUMQUAT_ROMS MANIFEST). `kumquat-test <image> --boot-info` g
 line per image.
 
 Encrypted-only titles (an `~PSP` EBOOT.BIN and no plain BOOT.BIN) are listed here and reported
-as found. A clean-room decrypter for them was approved (2026-10-13, feature
+as found. A decrypter for them was approved (2026-10-13, feature
 `prx-decrypt`), but no clean description of the procedure exists to write it from, so it is
 deferred (2026-10-13): they cannot boot, and substitute exit titles
 replace them.
@@ -128,7 +128,7 @@ VFPU (cpu/vfpu.rs), not confirmed on hardware:
   then (on hardware the operation would finish after the callback was set).
 - The memory stick is 1 GB with 512 MB free; its insert callback is told "inserted" when it is
   registered.
-- sceAtrac decodes ATRAC3 and ATRAC3plus (docs/CLEAN-ROOM.md "Codecs"; the model under
+- sceAtrac decodes ATRAC3 and ATRAC3plus (docs/SOURCES.md "Codecs"; the model under
   "Audio").
 
 ## Movies (sceMpeg)

@@ -2,7 +2,7 @@
 //! rasteriser. Sources: the pspsdk's (BSD) libgu, read as the description of the commands and
 //! their argument layouts (src/gu/guInternal.h numbers them; each sceGu* function shows a
 //! command's fields), and pspgu.h for the vertex, texture, blend and test encodings
-//! (docs/CLEAN-ROOM.md).
+//! (docs/SOURCES.md).
 //!
 //! A command is one word: the command in bits 31:24 and a 24-bit argument. The GE keeps the last
 //! argument of every command (`regs`), which is all of its state apart from the matrices and the

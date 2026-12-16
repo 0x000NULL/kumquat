@@ -3,7 +3,7 @@
 ## Provenance
 
 * **Date:** 2026-10-13
-* **Written for:** Kumquat (a PSP emulator in Rust), spec author of the clean room approved on 2026-10-13.
+* **Written for:** Kumquat (a PSP emulator in Rust), spec author of the two-session split approved on 2026-10-13.
 * **Statement:** Prose specification written from behavioural reading; contains no source code.
 * **Sources:**
   * FFmpeg n7.1, commit b08d7969c550a804a59511c7b83f2dd8cc0499b8 (LGPL-2.1): libavformat/mpeg.c and mpeg.h, read for

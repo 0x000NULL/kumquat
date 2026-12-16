@@ -1,5 +1,5 @@
 //! ATRAC3plus, written from `docs/spec/atrac3plus.md` and `docs/spec/atrac3plus-tables.md` alone
-//! (the clean room: docs/CLEAN-ROOM.md "Codecs"). Section numbers below are the spec's; the
+//! (docs/SOURCES.md "Codecs"). Section numbers below are the spec's; the
 //! tables are generated from the spec's tables file (`atrac3plus_tables.rs`).
 //!
 //! A frame of `block_align` bytes decodes to 2048 samples a channel. Each channel unit (MONO or

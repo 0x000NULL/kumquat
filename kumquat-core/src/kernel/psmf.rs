@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use super::{Ctx, Library};
 use crate::func;
 
-/// sceMpeg's INVALID_VALUE (docs/CLEAN-ROOM.md, uofw lib_mpeg.h), for a bad header or stream.
+/// sceMpeg's INVALID_VALUE (docs/SOURCES.md, uofw lib_mpeg.h), for a bad header or stream.
 const INVALID_VALUE: u32 = 0x8061_01FE;
 const STREAM_COUNT: u32 = 0x80;
 const STREAMS: u32 = 0x82;

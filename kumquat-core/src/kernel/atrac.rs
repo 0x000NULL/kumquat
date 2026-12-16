@@ -1,5 +1,5 @@
 //! sceAtrac3plus (pspatrac3.h): ATRAC3 and ATRAC3plus decode (codec/atrac3.rs, atrac3plus.rs,
-//! each from its clean-room spec). Every call behaves as for a real RIFF file: its
+//! each from its spec). Every call behaves as for a real RIFF file: its
 //! length, channels, frame size, encoder delay and loop points come from the header (docs/spec/
 //! atrac3.md §1), streaming data is asked for and consumed at the encoded rate, loops wrap.
 //!

@@ -1,4 +1,4 @@
-# Clean-room record
+# Sources
 
 Kumquat is written from public documentation, the open SDK, and observed behaviour of test
 programs. This file records every source used, every third-party crate, and every exposure.
@@ -115,7 +115,7 @@ public codec, map and raw-hunk API (`image/chd.rs` `fill_window`). The test fixt
 
 ## Codecs (decided 2026-10-14)
 
-- **ATRAC3 and ATRAC3plus: a two-session clean room.** A separate spec author reads FFmpeg's
+- **ATRAC3 and ATRAC3plus: a two-session split.** A separate spec author reads FFmpeg's
   ATRAC3/ATRAC3plus decoders (LGPL) as behaviour only, with the
   public write-ups (the linux-minidisc ATRAC3plus notes, psdevwiki, the RIFF/AT3 header docs),
   and writes prose specifications with tables as numbers and no code: `docs/spec/atrac3.md`,
@@ -174,7 +174,7 @@ public codec, map and raw-hunk API (`image/chd.rs` `fill_window`). The test fixt
 
 ## Decryption (feature `prx-decrypt`; not written)
 
-A clean-room decrypter for encrypted-only executables was approved on 2026-10-13 and deferred the
+A decrypter for encrypted-only executables was approved on 2026-10-13 and deferred the
 same day. Nothing was written: `prx-decrypt` stays reserved, no key is in the repository, and
 Daxter and Tekken stay unbootable. Read as documentation while judging it (no decrypter,
 emulator or libkirk code was opened): psdevwiki's `KIRK`, `PRX_File_Format` and `Keys` pages, and

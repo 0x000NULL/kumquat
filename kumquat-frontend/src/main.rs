@@ -1,7 +1,7 @@
 //! Kumquat: Fruit Basket No. 14, a PlayStation Portable emulator. The desktop player for
 //! kumquat-core: minifb window, cpal audio, gilrs gamepads, and the GUI of the Fruit Basket
 //! emulators (library, the game window with its pause panel, save states, settings) on the
-//! shared `fruit-basket` crates (Fig's frontend, adapted: see `docs/CLEAN-ROOM.md`).
+//! shared `fruit-basket` crates (Fig's frontend, adapted: see `docs/SOURCES.md`).
 //!
 //! Layout: `app` (screens and the game session), `ui` (basket-ui: window-resolution rendering),
 //! `window` (minifb, input snapshot, full screen), `input` (the PSP's button mask and the nub),

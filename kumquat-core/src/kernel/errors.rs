@@ -1,5 +1,5 @@
 //! Kernel error codes, generated from the open pspsdk's `pspkerror.h` (BSD; "extrapolated from
-//! symbolic debugging information", per its header) by the one-liner in docs/CLEAN-ROOM.md.
+//! symbolic debugging information", per its header) by the one-liner in docs/SOURCES.md.
 #![allow(dead_code)]
 
 pub const ERROR: u32 = 0x80020001;
@@ -200,7 +200,7 @@ pub const CACHE_ALIGNMENT: u32 = 0x8002044c;
 pub const ERRORMAX: u32 = 0x8002044d;
 
 // Later-firmware codes pspkerror.h lacks, from uofw's include/common/errors.h (28306bb) used as
-// documentation (CLEAN-ROOM "Exposures").
+// documentation (SOURCES "Exposures").
 pub const MUTEX_NOT_FOUND: u32 = 0x800201C3;
 pub const MUTEX_LOCKED: u32 = 0x800201C4;
 pub const MUTEX_UNLOCKED: u32 = 0x800201C5;

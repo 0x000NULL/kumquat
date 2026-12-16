@@ -56,8 +56,8 @@ Codec specifications
 --------------------
 The ATRAC3, ATRAC3plus and PSMF-audio specifications in docs/spec/ are prose written from the
 behaviour of FFmpeg's decoders (LGPL-2.1) and public documents, with numeric tables carried as
-numbers; their provenance and the clean-room method are in each file's header and in
-docs/CLEAN-ROOM.md. Kumquat's decoders are written from those files alone.
+numbers; their provenance and how they were written are in each file's header and in
+docs/SOURCES.md. Kumquat's decoders are written from those files alone.
 
 Test programs
 -------------
@@ -69,4 +69,4 @@ synthetic images of Kumquat's own data.
 Test data
 ---------
 No third-party test suite is used yet; any added later is downloaded by scripts/fetch-tests.* at
-a pinned version, never committed, and listed with its licence in docs/CLEAN-ROOM.md.
+a pinned version, never committed, and listed with its licence in docs/SOURCES.md.
