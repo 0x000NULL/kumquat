@@ -1,6 +1,6 @@
 # Kumquat
 
-Kumquat is a PlayStation Portable (PSP) emulator for Windows, macOS and Linux, part of Fruit Basket: 15 console emulators and one launcher; no firmware needed.
+Kumquat is a PlayStation Portable (PSP) emulator for Windows, macOS and Linux. It's part of Fruit Basket, 15 console emulators and one launcher. No firmware needed.
 
 <img src="docs/media/hero.gif" alt="Kumquat running Lumines" width="480">
 
@@ -9,17 +9,16 @@ Kumquat is a PlayStation Portable (PSP) emulator for Windows, macOS and Linux, p
 Or download Kumquat alone: https://projects.ethanaldrich.net/fruit-basket/kumquat/ · Compatibility list: https://projects.ethanaldrich.net/fruit-basket/kumquat/compat.txt.html
 
 Kumquat is Fruit Basket No. 14. It's a from-scratch PlayStation Portable emulator in Rust. It never uses firmware.
-Kumquat has its own kernel that answers every system call a game makes, and it finds them by NID.
+Kumquat has its own kernel. It answers every system call a game makes and finds them by NID.
 
-`QUICKSTART.md` has the keys, the files it opens and how to run it. `CHANGELOG.md` has what changed, and
-`CONTRIBUTING.md` has building, testing and the project's rules. Compatibility is in `docs/COMPAT.md`, the sources
-Kumquat is written from are in `docs/SOURCES.md`, and the C ABI the Fruit Basket apps use is in
-`docs/ffi-v1.6.md`.
+`QUICKSTART.md` has the keys, the files it opens and how to run it. `CHANGELOG.md` has what changed.
+`CONTRIBUTING.md` has building, testing and the project's rules. Compatibility is in `docs/COMPAT.md`. The sources
+Kumquat is written from are in `docs/SOURCES.md`. The C ABI the Fruit Basket apps use is in `docs/ffi-v1.6.md`.
 
 ```
 cargo run --release -p kumquat-frontend -- --headless --frames 60 --dump out.png <game.iso|.cso|.chd|EBOOT.PBP>
 ```
 
 MIT licensed (see `LICENSE`), apart from the vendored H.264 decoder in `vendor/` (BSD-2-Clause).
-The Fruit Basket and Kumquat names, marks and icons are not covered by the MIT License; see
+The Fruit Basket and Kumquat names, marks and icons are not covered by the MIT License. See
 `NOTICE`.

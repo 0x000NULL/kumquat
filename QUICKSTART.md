@@ -1,10 +1,11 @@
 # Kumquat: quick start
 
 Kumquat is a PlayStation Portable emulator, Fruit Basket No. 14. It has its own library, a pause
-panel, save-state slots, fast-forward and resume where you left off (rewind is opt-in). It plays
-UMD images: an `.iso`, a `.cso` (CISO v1) or a `.chd` (as `chdman createdvd` or `createcd` makes
-it), and DRM-free `EBOOT.PBP` games and homebrew. You don't need a firmware file, because Kumquat
-runs its own kernel. Games whose only executable is encrypted do not boot.
+panel and save-state slots. It also has fast-forward and resume where you left off. Rewind is
+opt-in. It plays UMD images: an `.iso`, a `.cso` (CISO v1) or a `.chd` (as `chdman createdvd` or
+`createcd` makes it). It also plays DRM-free `EBOOT.PBP` games and homebrew. You don't need a
+firmware file, because Kumquat runs its own kernel. Games whose only executable is encrypted do not
+boot.
 
 ## Run it
 
@@ -15,7 +16,7 @@ runs its own kernel. Games whose only executable is encrypted do not boot.
 - Linux: run `tar xzf kumquat-*.tar.gz`, then `./kumquat`. It needs ALSA (`libasound2`) and an X11
   or XWayland display.
 
-If you run it with no arguments, the library opens. Add your game folder in *Settings › System*,
+Run it with no arguments and the library opens. Add your game folder in *Settings › System*,
 or give it on the command line:
 
 ```
@@ -26,8 +27,8 @@ kumquat --no-resume "Lumines (USA).iso"                # start fresh, without th
 kumquat --fullscreen --exit-on-quit "Lumines (USA).iso" # for launchers and the couch
 ```
 
-`--fullscreen` is for that run only (nothing is saved). `--exit-on-quit` makes Quit in the pause
-panel close the program instead of opening the library.
+`--fullscreen` is for that run only (nothing is saved). With `--exit-on-quit`, Quit in the pause
+panel closes the program. Without it, Quit opens the library.
 
 ## Keys (defaults, rebindable in Settings)
 
@@ -39,16 +40,24 @@ panel close the program instead of opening the library.
 | Select / Start | Right Shift / Enter | Select / Start |
 | Analog nub | I / J / K / L (up / left / down / right, full push) | left stick |
 
-Esc pause, Tab fast-forward, Backspace (held) rewind when it is on, N frame step (paused), F5 save
-state, F7 load state, F2 the states screen, F4 reset, F11 full screen, F12 screenshot.
+- Esc: pause
+- Tab: fast-forward
+- Backspace (held): rewind, when it's on
+- N: frame step (paused)
+- F5: save state
+- F7: load state
+- F2: the states screen
+- F4: reset
+- F11: full screen
+- F12: screenshot
 
 ## Files
 
-The memory stick is one folder for every game, `<data dir>/kumquat/ms0` (`%APPDATA%\kumquat\ms0`
-on Windows), laid out like a real stick. Saves are `PSP/SAVEDATA/<game><save>/`, so a save folder
-copied from or to a PSP or the Fruit Basket apps works. Save states go next to the game as
-`<game>.s<N>.state`, each with a picture. Slot 9 is the resume point. A save state never rolls the
-memory stick back.
+The memory stick is one folder for every game: `<data dir>/kumquat/ms0`. On Windows that's
+`%APPDATA%\kumquat\ms0`. It's laid out like a real stick. Saves are `PSP/SAVEDATA/<game><save>/`.
+So you can copy a save folder to or from a PSP or the Fruit Basket apps. Save states go next to the
+game as `<game>.s<N>.state`, each with a picture. Slot 9 is the resume point. A save state never
+rolls the memory stick back.
 
 ## What runs
 
